@@ -77,6 +77,19 @@ export const api = {
   kinds: () => request('GET', '/api/locations/kinds')
 };
 
+/** Загрузка фото: multipart, поэтому мимо обычной JSON-обёртки. */
+export async function uploadPhoto(file) {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await fetch('/api/upload', { method: 'POST', body: form });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch { /* тело может быть пустым */ }
+  if (!res.ok) throw new Error((data && data.error) || 'Не удалось загрузить фото');
+  return data.url;
+}
+
 /** Выполнить запрос, показав ошибку пользователю вместо падения. */
 export async function guard(promise, message) {
   try {

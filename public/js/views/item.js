@@ -2,7 +2,7 @@
 import { el, mount, openModal, toast, confirmDialog, fmtQty, fmtDate } from '../util.js';
 import { api, guard } from '../api.js';
 import { store } from '../store.js';
-import { categorySelect, attrsEditor, locationField } from '../components.js';
+import { categorySelect, attrsEditor, locationField, photoField } from '../components.js';
 import { emptyState } from '../components.js';
 import { openMoveDialog, openSetQtyDialog, bumpQty } from './stock-actions.js';
 import { moveText } from './home.js';
@@ -40,8 +40,16 @@ export default async function itemView({ args, go }) {
       el('div', { class: 'section-title', style: { marginTop: 0, alignItems: 'flex-start' } },
         el('div', {},
           el('div', { class: 'row' },
-            el('span', { class: 'item-ico lg', style: { color: item.category_color || 'var(--text-3)' } },
-              categoryIcon(item.category_icon, { size: 24 })),
+            item.photo
+              ? el('span', {
+                class: 'item-photo', title: 'Открыть фото',
+                onclick: () => openModal({
+                  title: item.name,
+                  body: el('img', { src: item.photo, alt: '', style: { width: '100%', borderRadius: '12px' } })
+                })
+              }, el('img', { src: item.photo, alt: '' }))
+              : el('span', { class: 'item-ico lg', style: { color: item.category_color || 'var(--text-3)' } },
+                categoryIcon(item.category_icon, { size: 24 })),
             el('h1', {}, item.name)),
           el('p', { class: 'muted small' },
             [item.sku, item.category_name, item.tag_list.join(', ')].filter(Boolean).join(' · '))),
@@ -140,6 +148,7 @@ export function openItemEditor({ item = null, onSaved } = {}) {
   const price = el('input', { class: 'input', type: 'number', step: 'any', value: item && item.price != null ? String(item.price) : '' });
   const link = el('input', { class: 'input', value: item ? item.link || '' : '', placeholder: 'https://…' });
   const description = el('textarea', { class: 'textarea', placeholder: 'Заметки' }, item ? item.description : '');
+  const photo = photoField(item ? item.photo : null);
 
   const attrs = attrsEditor(item && item.category_id ? store.cat(item.category_id) : null, item ? item.attrs : {});
   const cat = categorySelect(item ? item.category_id : store.lastCategoryId, {
@@ -169,6 +178,7 @@ export function openItemEditor({ item = null, onSaved } = {}) {
       el('div', { class: 'field-row' },
         el('div', { class: 'field' }, el('label', {}, 'Цена'), price),
         el('div', { class: 'field' }, el('label', {}, 'Теги'), tags)),
+      el('div', { class: 'field' }, el('label', {}, 'Фото'), photo.node),
       el('div', { class: 'field' }, el('label', {}, 'Ссылка / даташит'), link),
       el('div', { class: 'field' }, el('label', {}, 'Описание'), description)),
     actions: (done) => [
@@ -187,7 +197,8 @@ export function openItemEditor({ item = null, onSaved } = {}) {
             min_qty: Number(minQty.value) || 0,
             price: price.value === '' ? null : Number(price.value),
             link: link.value.trim(),
-            description: description.value
+            description: description.value,
+            photo: photo.value()
           };
           if (isNew) {
             payload.location_id = place.select.value ? Number(place.select.value) : null;

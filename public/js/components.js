@@ -1,7 +1,7 @@
 // ─── Переиспользуемые куски интерфейса ──────────────────────────────────────
-import { el, mount, debounce } from './util.js';
+import { el, mount, debounce, toast } from './util.js';
 import { icon, categoryIcon } from './icons.js';
-import { api } from './api.js';
+import { api, uploadPhoto } from './api.js';
 import { store } from './store.js';
 
 /** Выпадающий список мест с отступами по уровням вложенности. */
@@ -199,8 +199,61 @@ export function emptyState(iconName, text, action) {
     action || null);
 }
 
-/** Значок категории в цвете категории — используется в списках. */
+/**
+ * Картинка позиции в списках: фото, если оно есть, иначе значок категории.
+ * Пустой рамки «фото нет» не показываем — фото есть далеко не у всего.
+ */
 export function itemIcon(item) {
+  if (item.photo) {
+    return el('span', { class: 'item-ico photo' }, el('img', { src: item.photo, alt: '', loading: 'lazy' }));
+  }
   return el('span', { class: 'item-ico', style: { color: item.category_color || 'var(--text-3)' } },
     categoryIcon(item.category_icon, { size: 19 }));
+}
+
+/**
+ * Поле фото для форм. Без фото — одна кнопка, никакой заглушки.
+ * На телефоне `capture` открывает камеру сразу, без файлового менеджера.
+ */
+export function photoField(value) {
+  let url = value || null;
+  const node = el('div', { class: 'photo-field' });
+
+  const picker = el('input', {
+    type: 'file', accept: 'image/*', capture: 'environment', style: { display: 'none' }
+  });
+  picker.addEventListener('change', async () => {
+    const file = picker.files && picker.files[0];
+    picker.value = '';
+    if (!file) return;
+    try {
+      url = await uploadPhoto(file);
+      draw();
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  });
+
+  function draw() {
+    if (!url) {
+      mount(node,
+        el('button', { class: 'btn btn-sm', type: 'button', onclick: () => picker.click() },
+          icon('camera', { size: 15 }), 'Добавить фото'),
+        picker);
+      return;
+    }
+    mount(node,
+      el('div', { class: 'row' },
+        el('span', { class: 'photo-thumb' }, el('img', { src: url, alt: '' })),
+        el('div', { class: 'row' },
+          el('button', { class: 'btn btn-sm', type: 'button', onclick: () => picker.click() }, 'Заменить'),
+          el('button', {
+            class: 'btn btn-sm btn-ghost', type: 'button',
+            onclick: () => { url = null; draw(); }
+          }, 'Убрать'))),
+      picker);
+  }
+
+  draw();
+  return { node, value: () => url };
 }
