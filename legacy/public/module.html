@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ящик — MySklad</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json" />
+</head>
+<body>
+<header class="header">
+  <div class="container">
+    <div class="header-inner">
+      <a href="/" class="logo"><div class="logo-icon"><svg-icon name="box"></svg-icon></div><div class="logo-text">My<span>Sklad</span></div></a>
+      <nav class="nav-tabs">
+        <a href="/" class="nav-tab"><svg-icon name="box"></svg-icon> Ящики</a>
+        <a href="/items.html" class="nav-tab"><svg-icon name="search"></svg-icon> Предметы</a>
+        <a href="/categories.html" class="nav-tab"><svg-icon name="tag"></svg-icon> Категории</a>
+      </nav>
+      <div id="header-actions"></div>
+    </div>
+  </div>
+</header>
+
+<main class="container" style="padding-bottom:60px; position:relative; z-index:1;">
+  <div class="page-title-section">
+    <div class="page-title-left">
+      <a href="/" class="back-btn"><svg-icon name="arrowLeft"></svg-icon></a>
+      <div>
+        <h1 id="module-title">Загрузка...</h1>
+        <div id="module-meta" style="font-size:0.85rem; color:var(--text-muted); margin-top:2px;"></div>
+      </div>
+    </div>
+    <div class="page-actions" id="page-actions"></div>
+  </div>
+
+  <div id="hint-bar" style="background:rgba(249,115,22,0.08);border:1px solid rgba(249,115,22,0.2);border-radius:8px;padding:10px 16px;font-size:0.85rem;color:var(--text-secondary);margin-bottom:20px;display:flex;align-items:center;gap:8px;">
+    <svg-icon name="alertCircle" style="color:var(--accent);"></svg-icon> Нажмите на ячейку, чтобы увидеть предметы или добавить новый
+  </div>
+
+  <div class="drawer-wrapper" id="drawer-wrapper">
+    <div style="flex:1;min-width:0;">
+      <div class="drawer-container" id="drawer-container"><div class="spinner"></div></div>
+    </div>
+  </div>
+</main>
+
+<!-- ─── Assign Existing Item Modal ──────────────────────────────────────────── -->
+<div class="modal-overlay" id="assign-item-modal">
+  <div class="modal modal-lg">
+    <h2 class="modal-title"><span><svg-icon name="tag"></svg-icon></span><span>Добавить существующий предмет</span></h2>
+    <div style="margin-bottom:16px;">
+      <div class="search-bar-wrapper" style="max-width:100%;">
+        <svg-icon name="search" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none; width: 15px; height: 15px;"></svg-icon>
+        <input class="search-bar" id="assign-search" type="text" placeholder="Поиск по названию, полям..." autocomplete="off" />
+      </div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+        <label style="display:flex;align-items:center;gap:6px;font-size:0.82rem;color:var(--text-secondary);cursor:pointer;">
+          <input type="checkbox" id="assign-filter-unplaced" style="accent-color:var(--accent);width:14px;height:14px;" />
+          Только не размещённые
+        </label>
+      </div>
+    </div>
+    <div id="assign-items-list" style="display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow-y:auto;padding-right:4px;">
+      <div class="spinner" style="width:28px;height:28px;border-width:2px;margin:20px auto;"></div>
+    </div>
+    <div class="modal-actions">
+      <span id="assign-count" style="margin-right:auto;font-size:0.8rem;color:var(--text-muted);"></span>
+      <button class="btn btn-ghost" id="btn-assign-cancel">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<!-- ─── Add Item to Cell Modal ─────────────────────────────────────────────── -->
+<div class="modal-overlay" id="add-item-modal">
+  <div class="modal modal-lg">
+    <h2 class="modal-title"><span id="aim-icon"><svg-icon name="box"></svg-icon></span><span id="aim-title">Добавить предмет</span></h2>
+    <div class="modal-scrollable">
+      <div class="modal-section">
+        <div class="modal-section-title">Основное</div>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label class="form-label">Название *</label>
+          <input class="form-input" id="aim-name" type="text" placeholder="Резистор 10кОм" autocomplete="off" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Категория</label>
+          <div id="aim-cat-wrap"></div>
+        </div>
+      </div>
+      <div class="modal-section" id="aim-fields-section" style="display:none;">
+        <div class="modal-section-title">Поля категории</div>
+        <div id="aim-fields-container"></div>
+      </div>
+      <div class="modal-section">
+        <div class="modal-section-title">Заметки</div>
+        <textarea class="form-textarea" id="aim-notes" placeholder="Дополнительная информация..."></textarea>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btn-aim-cancel">Отмена</button>
+      <button class="btn btn-primary" id="btn-aim-save">Добавить в ячейку</button>
+    </div>
+  </div>
+</div>
+
+<!-- ─── Edit Item Modal ────────────────────────────────────────────────────── -->
+<div class="modal-overlay" id="edit-item-modal">
+  <div class="modal modal-lg">
+    <h2 class="modal-title"><span id="eim-icon"><svg-icon name="box"></svg-icon></span><span id="eim-title">Редактировать предмет</span></h2>
+    <div class="modal-scrollable">
+      <div class="modal-section">
+        <div class="modal-section-title">Основное</div>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label class="form-label">Название</label>
+          <input class="form-input" id="eim-name" type="text" autocomplete="off" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Категория</label>
+          <div id="eim-cat-wrap"></div>
+        </div>
+      </div>
+      <div class="modal-section" id="eim-fields-section" style="display:none;">
+        <div class="modal-section-title">Поля категории</div>
+        <div id="eim-fields-container"></div>
+      </div>
+      <div class="modal-section">
+        <div class="modal-section-title">Заметки</div>
+        <textarea class="form-textarea" id="eim-notes"></textarea>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-danger btn-sm" id="btn-eim-remove" style="margin-right:auto;"><svg-icon name="logOut"></svg-icon> Убрать из ячейки</button>
+      <button class="btn btn-ghost" id="btn-eim-cancel">Отмена</button>
+      <button class="btn btn-primary" id="btn-eim-save">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-container" id="toast-container"></div>
+<script src="app.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const moduleId = params.get('id');
+if (!moduleId) location.href = '/';
+
+let moduleData=null, cells=[], cellItems={}, categories=[];
+let selectedCellId=null, aimCellId=null, aimCatFields=[], eimItemId=null, eimCatFields=[];
+let aimCatSelect, eimCatSelect;
+
+// ── Load ──────────────────────────────────────────────────────────────────────
+async function loadAll() {
+  const [modRes, cellsRes, catsRes] = await Promise.all([
+    fetch(`/api/modules/${moduleId}`),
+    fetch(`/api/modules/${moduleId}/cells`),
+    fetch('/api/categories')
+  ]);
+  if (!modRes.ok) { document.getElementById('drawer-container').innerHTML='<div class="empty-state"><h3>Ящик не найден</h3></div>'; return; }
+  moduleData = await modRes.json();
+  cells = await cellsRes.json();
+  categories = await catsRes.json();
+
+  document.title = `${moduleData.name} — MySklad`;
+  document.getElementById('module-title').textContent = moduleData.name;
+
+  // Load all items for cells in parallel
+  await loadCellItems();
+  updateMeta();
+  renderDrawer();
+  initCatSelects();
+}
+
+function initCatSelects() {
+  const catOpts = [
+    { value: '', label: '— без категории —' },
+    ...categories.map(c => ({ value: String(c.id), label: c.name, icon: c.icon }))
+  ];
+  if (aimCatSelect) aimCatSelect.destroy();
+  aimCatSelect = new CustomSelect('aim-cat-wrap', catOpts, '', onAimCatChange);
+  if (eimCatSelect) eimCatSelect.destroy();
+  eimCatSelect = new CustomSelect('eim-cat-wrap', catOpts, '', onEimCatChange);
+}
+
+async function loadCellItems() {
+  const results = await Promise.all(cells.map(c => fetch(`/api/cells/${c.id}/items`).then(r=>r.json())));
+  cells.forEach((c,i) => { cellItems[c.id] = results[i]; });
+}
+
+function updateMeta() {
+  const totalCells = moduleData.rows_config.reduce((a,b)=>a+b,0);
+  const filledCells = cells.filter(c => (cellItems[c.id]||[]).length > 0).length;
+  const totalItems = Object.values(cellItems).reduce((a,b)=>a+b.length,0);
+  document.getElementById('module-meta').textContent =
+    `${moduleData.rows_config.length} рядов · ${totalCells} ячеек · ${filledCells} с предметами · ${totalItems} предметов`;
+  document.getElementById('page-actions').innerHTML = `
+    <div class="print-btn-group" id="print-btn-group">
+      <a href="/api/modules/${moduleId}/qr-sheet?size=a4" target="_blank" class="btn btn-ghost">${getIconSvg('printer')} <span>QR-лист</span></a>
+      <button class="btn btn-ghost print-caret" id="print-caret" title="Выбрать формат">
+        ${getIconSvg('chevronDown')}
+      </button>
+      <div class="print-dropdown" id="print-dropdown">
+        <div class="print-dropdown-title">Формат печати</div>
+        <a href="/api/modules/${moduleId}/qr-sheet?size=a4" target="_blank" class="print-option">
+          <span class="print-option-icon">${getIconSvg('fileText')}</span>
+          <span><strong>A4</strong> — сетка этикеток</span>
+        </a>
+        <a href="/api/modules/${moduleId}/qr-sheet?size=30x20" target="_blank" class="print-option">
+          <span class="print-option-icon">${getIconSvg('tag')}</span>
+          <span><strong>30 × 20 мм</strong> — термостикер</span>
+        </a>
+        <a href="/api/modules/${moduleId}/qr-sheet?size=43x25" target="_blank" class="print-option">
+          <span class="print-option-icon">${getIconSvg('tag')}</span>
+          <span><strong>43 × 25 мм</strong> — термостикер</span>
+        </a>
+      </div>
+    </div>`;
+
+  // Toggle dropdown
+  document.getElementById('print-caret').addEventListener('click', e => {
+    e.stopPropagation();
+    document.getElementById('print-dropdown').classList.toggle('open');
+  });
+  document.addEventListener('click', () =>
+    document.getElementById('print-dropdown')?.classList.remove('open'), { once: false });
+}
+
+// ── Render Drawer ─────────────────────────────────────────────────────────────
+function renderDrawer() {
+  const container = document.getElementById('drawer-container');
+  const rowsHtml = moduleData.rows_config.map((colCount, rowIdx) => {
+    const cellsHtml = Array(colCount).fill(0).map((_,colIdx) => {
+      const cell = cells.find(c=>c.row_index===rowIdx&&c.col_index===colIdx);
+      const items = cell ? (cellItems[cell.id]||[]) : [];
+      const hasItems = items.length > 0;
+      const firstCat = hasItems ? categories.find(c=>c.id===items[0].category_id) : null;
+      const cellColor = firstCat?.color || null;
+      const letter = String.fromCharCode(65+rowIdx);
+      const cellLabel = hasItems
+        ? items.slice(0,2).map(it=>escHtml(it.name)).join(', ') + (items.length>2?` +${items.length-2}`:'')
+        : '';
+      const style = cellColor && hasItems
+        ? `background:${cellColor}18;border-color:${cellColor}60;color:${cellColor};`
+        : '';
+      return `<div class="drawer-cell ${hasItems?'has-content':''}"
+          id="cell-visual-${cell?.id||`${rowIdx}-${colIdx}`}"
+          data-cell-id="${cell?.id||''}"
+          onclick="selectCell(this)"
+          title="${hasItems?items.map(i=>i.name).join(', '):'Пусто'}"
+          style="${style}">
+        <span class="cell-id">${letter}${colIdx+1}</span>
+        ${hasItems ? `<span class="cell-label-text">${cellLabel}</span>` : ''}
+        ${hasItems ? `<span style="position:absolute;bottom:3px;left:50%;transform:translateX(-50%);font-size:0.55rem;opacity:0.6;">${items.length} шт.</span>` : ''}
+      </div>`;
+    }).join('');
+    return `<div class="drawer-row">${cellsHtml}</div>`;
+  }).join('');
+
+  container.innerHTML = `<div class="drawer-frame">${rowsHtml}</div>`;
+
+  // Inject sidebar
+  if (!document.getElementById('cell-sidebar')) {
+    const sidebar = document.createElement('div');
+    sidebar.className = 'sidebar';
+    sidebar.id = 'cell-sidebar';
+    sidebar.innerHTML = buildSidebarHtml();
+    document.getElementById('drawer-wrapper').appendChild(sidebar);
+    bindSidebar();
+  }
+}
+
+function buildSidebarHtml() {
+  return `
+    <div class="sidebar-tabs">
+      <button class="sidebar-tab active" id="tab-items" onclick="switchTab('items')">${getIconSvg('box')} Предметы</button>
+      <button class="sidebar-tab" id="tab-qr" onclick="switchTab('qr')">${getIconSvg('qrCode')} QR-код</button>
+    </div>
+    <div id="sidebar-header" style="padding:16px 16px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;">
+      <div>
+        <div style="font-size:0.72rem;color:var(--text-muted);">Ячейка</div>
+        <span class="sidebar-cell-id" id="sb-cell-id">—</span>
+      </div>
+      <button class="btn btn-ghost btn-icon" id="btn-sidebar-close">${getIconSvg('x')}</button>
+    </div>
+
+    <!-- Items tab -->
+    <div class="sidebar-tab-content active" id="tc-items" style="padding:12px; max-height:400px; overflow-y:auto;">
+      <div id="sb-items-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;"></div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-primary" id="btn-add-to-cell" style="flex:1;"><svg-icon name="plus"></svg-icon> Создать</button>
+        <button class="btn btn-ghost" id="btn-assign-existing" style="flex:1;"><svg-icon name="tag"></svg-icon> Из списка</button>
+      </div>
+    </div>
+
+    <!-- QR tab -->
+    <div class="sidebar-tab-content" id="tc-qr" style="padding:16px;">
+      <div class="qr-preview" id="qr-preview">
+        <div class="spinner" style="width:24px;height:24px;border-width:2px;margin:10px auto;"></div>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="btn-dl-qr" style="width:100%;margin-top:10px;">${getIconSvg('download')} Скачать QR</button>
+    </div>`;
+}
+
+function switchTab(tab) {
+  document.querySelectorAll('.sidebar-tab').forEach(t=>t.classList.remove('active'));
+  document.querySelectorAll('.sidebar-tab-content').forEach(t=>t.classList.remove('active'));
+  document.getElementById(`tab-${tab}`).classList.add('active');
+  document.getElementById(`tc-${tab}`).classList.add('active');
+  if (tab==='qr' && selectedCellId) loadCellQR(selectedCellId);
+}
+
+// ── Cell selection ────────────────────────────────────────────────────────────
+function selectCell(el) {
+  const cellId = parseInt(el.dataset.cellId);
+  if (!cellId) return;
+  document.querySelectorAll('.drawer-cell.selected').forEach(c=>c.classList.remove('selected'));
+  el.classList.add('selected');
+  selectedCellId = cellId;
+  const cell = cells.find(c=>c.id===cellId);
+  const letter = String.fromCharCode(65+cell.row_index);
+  document.getElementById('sb-cell-id').textContent = `${letter}${cell.col_index+1}`;
+  const sidebar = document.getElementById('cell-sidebar');
+  sidebar.classList.add('open');
+  switchTab('items');
+  renderSidebarItems(cellId);
+}
+
+function renderSidebarItems(cellId) {
+  const items = cellItems[cellId] || [];
+  const list = document.getElementById('sb-items-list');
+  if (items.length === 0) {
+    list.innerHTML = `<div style="text-align:center;color:var(--text-muted);font-size:0.85rem;padding:16px;">
+      Ячейка пуста<br><span style="font-size:0.75rem;">Добавьте первый предмет ↓</span></div>`;
+    return;
+  }
+  list.innerHTML = items.map(item => {
+    const cat = item.category;
+    const color = catColor(cat);
+    const subInfo = cat?.fields ? cat.fields.filter(f=>item.fields?.[f.key]&&f.type!=='textarea').slice(0,2).map(f=>item.fields[f.key]).join(' · ') : '';
+    return `<div class="cell-item-row" onclick="openEditItem(${item.id})">
+      <div class="cell-item-icon" style="background:${color}22;">${getIconSvg(cat?.icon || 'box')}</div>
+      <div class="cell-item-info">
+        <div class="cell-item-name">${escHtml(item.name)}</div>
+        <div class="cell-item-sub">${cat?escHtml(cat.name):'—'}${subInfo?' · '+escHtml(subInfo):''}</div>
+      </div>
+      <div class="cell-item-actions">
+        <button class="btn btn-ghost btn-icon btn-sm" onclick="event.stopPropagation();removeFromCell(${item.id})" title="Убрать из ячейки">${getIconSvg('logOut')}</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+// ── QR ────────────────────────────────────────────────────────────────────────
+async function loadCellQR(cellId) {
+  const preview = document.getElementById('qr-preview');
+  preview.innerHTML = '<div class="spinner" style="width:24px;height:24px;border-width:2px;margin:10px auto;"></div>';
+  const res = await fetch(`/api/cells/${cellId}/qr-data`);
+  const data = await res.json();
+  preview.innerHTML = `<img src="${data.dataUrl}" alt="QR" style="width:120px;height:120px;border-radius:6px;image-rendering:pixelated;" />
+    <div class="qr-preview-label">Сканируйте для просмотра</div>
+    <div style="font-size:0.65rem;color:var(--text-muted);word-break:break-all;text-align:center;">${data.url}</div>`;
+}
+
+// ── Populate category selects (alias)
+function populateCatSelects() { initCatSelects(); }
+
+// ── Sidebar bindings ──────────────────────────────────────────────────────────
+function bindSidebar() {
+  document.getElementById('btn-sidebar-close').addEventListener('click', () => {
+    document.getElementById('cell-sidebar').classList.remove('open');
+    document.querySelectorAll('.drawer-cell.selected').forEach(c=>c.classList.remove('selected'));
+    selectedCellId = null;
+  });
+  document.getElementById('btn-add-to-cell').addEventListener('click', () => {
+    aimCellId = selectedCellId;
+    document.getElementById('aim-name').value='';
+    document.getElementById('aim-notes').value='';
+    document.getElementById('aim-fields-section').style.display='none';
+    document.getElementById('aim-fields-container').innerHTML='';
+    document.getElementById('aim-icon').textContent='📦';
+    aimCatFields=[];
+    aimCatSelect?.setValue('', true);
+    document.getElementById('add-item-modal').classList.add('open');
+    setTimeout(()=>document.getElementById('aim-name').focus(),100);
+  });
+  document.getElementById('btn-assign-existing').addEventListener('click', () => {
+    openAssignModal();
+  });
+  document.getElementById('btn-dl-qr').addEventListener('click', () => {
+    if (!selectedCellId) return;
+    const a=document.createElement('a');
+    a.href=`/api/cells/${selectedCellId}/qr`;
+    const cell=cells.find(c=>c.id===selectedCellId);
+    const letter=String.fromCharCode(65+cell.row_index);
+    a.download=`QR_${moduleData.name}_${letter}${cell.col_index+1}.png`;
+    a.click();
+  });
+}
+
+// ── Add Item Modal ────────────────────────────────────────────────────────────
+function onAimCatChange(catId) {
+  const cat = categories.find(c => String(c.id) === String(catId));
+  aimCatFields = cat?.fields || [];
+  document.getElementById('aim-icon').innerHTML = getIconSvg(cat?.icon || 'box');
+  const section = document.getElementById('aim-fields-section');
+  const container = document.getElementById('aim-fields-container');
+  if (aimCatFields.length > 0) {
+    section.style.display = 'block';
+    container.innerHTML = renderCategoryFields(aimCatFields, {}, 'aimf');
+  } else { section.style.display = 'none'; }
+}
+
+
+document.getElementById('btn-aim-cancel').addEventListener('click',()=>document.getElementById('add-item-modal').classList.remove('open'));
+document.getElementById('add-item-modal').addEventListener('click',e=>{if(e.target===e.currentTarget)document.getElementById('add-item-modal').classList.remove('open');});
+
+document.getElementById('btn-aim-save').addEventListener('click', async () => {
+  const name = document.getElementById('aim-name').value.trim();
+  if (!name){showToast('Введите название','error');return;}
+  const catId = parseInt(aimCatSelect?.getValue())||null;
+  const notes = document.getElementById('aim-notes').value.trim();
+  const fields = readCategoryFieldValues(aimCatFields,'aimf');
+  const btn = document.getElementById('btn-aim-save'); btn.disabled=true;
+  try {
+    await fetch('/api/items',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name,category_id:catId,cell_id:aimCellId,fields,notes})});
+    await reloadCell(aimCellId);
+    document.getElementById('add-item-modal').classList.remove('open');
+    renderSidebarItems(aimCellId);
+    showToast('Предмет добавлен');
+  } catch(e){showToast('Ошибка: '+e.message,'error');}
+  finally{btn.disabled=false;}
+});
+
+// ── Edit Item Modal ───────────────────────────────────────────────────────────
+async function openEditItem(itemId) {
+  const res = await fetch(`/api/items/${itemId}`);
+  const item = await res.json();
+  eimItemId = itemId;
+  const cat = categories.find(c => c.id === item.category_id);
+  eimCatFields = cat?.fields || [];
+  document.getElementById('eim-name').value = item.name;
+  document.getElementById('eim-notes').value = item.notes || '';
+  document.getElementById('eim-icon').innerHTML = getIconSvg(cat?.icon || 'box');
+  eimCatSelect?.setValue(String(item.category_id || ''), true);
+  const section = document.getElementById('eim-fields-section');
+  const container = document.getElementById('eim-fields-container');
+  if (eimCatFields.length > 0) {
+    section.style.display = 'block';
+    container.innerHTML = renderCategoryFields(eimCatFields, item.fields || {}, 'eimf');
+  } else { section.style.display = 'none'; }
+  document.getElementById('edit-item-modal').classList.add('open');
+}
+
+function onEimCatChange(catId) {
+  const cat = categories.find(c => String(c.id) === String(catId));
+  eimCatFields = cat?.fields || [];
+  document.getElementById('eim-icon').innerHTML = getIconSvg(cat?.icon || 'box');
+  const section = document.getElementById('eim-fields-section');
+  const container = document.getElementById('eim-fields-container');
+  if (eimCatFields.length > 0) { section.style.display = 'block'; container.innerHTML = renderCategoryFields(eimCatFields, {}, 'eimf'); }
+  else { section.style.display = 'none'; }
+}
+
+document.getElementById('btn-eim-cancel').addEventListener('click',()=>document.getElementById('edit-item-modal').classList.remove('open'));
+document.getElementById('edit-item-modal').addEventListener('click',e=>{if(e.target===e.currentTarget)document.getElementById('edit-item-modal').classList.remove('open');});
+
+document.getElementById('btn-eim-save').addEventListener('click', async () => {
+  const name=document.getElementById('eim-name').value.trim();
+  if(!name){showToast('Введите название','error');return;}
+  const catId=parseInt(eimCatSelect?.getValue())||null;
+  const notes=document.getElementById('eim-notes').value.trim();
+  const fields=readCategoryFieldValues(eimCatFields,'eimf');
+  const btn=document.getElementById('btn-eim-save');btn.disabled=true;
+  try {
+    await fetch(`/api/items/${eimItemId}`,{method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name,category_id:catId,fields,notes})});
+    await reloadCell(selectedCellId);
+    document.getElementById('edit-item-modal').classList.remove('open');
+    renderSidebarItems(selectedCellId);
+    updateDrawerCell(selectedCellId);
+    showToast('Предмет сохранён');
+  } catch(e){showToast('Ошибка: '+e.message,'error');}
+  finally{btn.disabled=false;}
+});
+
+document.getElementById('btn-eim-remove').addEventListener('click', async () => {
+  await fetch(`/api/items/${eimItemId}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({cell_id:null})});
+  await reloadCell(selectedCellId);
+  document.getElementById('edit-item-modal').classList.remove('open');
+  renderSidebarItems(selectedCellId);
+  updateDrawerCell(selectedCellId);
+  showToast('Предмет убран из ячейки');
+});
+
+async function removeFromCell(itemId) {
+  await fetch(`/api/items/${itemId}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({cell_id:null})});
+  await reloadCell(selectedCellId);
+  renderSidebarItems(selectedCellId);
+  updateDrawerCell(selectedCellId);
+  showToast('Предмет убран из ячейки');
+}
+
+async function reloadCell(cellId) {
+  const res=await fetch(`/api/cells/${cellId}/items`);
+  cellItems[cellId]=await res.json();
+  updateMeta();
+}
+
+function updateDrawerCell(cellId) {
+  const items=cellItems[cellId]||[];
+  const firstCat=items.length>0?categories.find(c=>c.id===items[0].category_id):null;
+  const color=firstCat?.color||null;
+  const el=document.getElementById(`cell-visual-${cellId}`);
+  if(!el) return;
+  const cell=cells.find(c=>c.id===cellId);
+  const letter=String.fromCharCode(65+cell.row_index);
+  const label=items.slice(0,2).map(i=>escHtml(i.name)).join(', ')+(items.length>2?` +${items.length-2}`:'');
+  el.className=`drawer-cell ${items.length>0?'has-content':''} selected`;
+  el.style.cssText=color&&items.length>0?`background:${color}18;border-color:${color}60;color:${color};`:'';
+  el.innerHTML=`<span class="cell-id">${letter}${cell.col_index+1}</span>
+    ${items.length>0?`<span class="cell-label-text">${label}</span>
+    <span style="position:absolute;bottom:3px;left:50%;transform:translateX(-50%);font-size:0.55rem;opacity:0.6;">${items.length} шт.</span>`:''}`;
+}
+
+// ── Assign Existing Item Modal ────────────────────────────────────────────────
+let allItemsCache = [];
+let assignSearchQuery = '';
+let assignFilterUnplaced = false;
+
+async function openAssignModal() {
+  document.getElementById('assign-item-modal').classList.add('open');
+  document.getElementById('assign-search').value = '';
+  document.getElementById('assign-filter-unplaced').checked = false;
+  assignSearchQuery = '';
+  assignFilterUnplaced = false;
+  await loadAllItemsForAssign();
+  setTimeout(() => document.getElementById('assign-search').focus(), 100);
+}
+
+async function loadAllItemsForAssign() {
+  document.getElementById('assign-items-list').innerHTML =
+    '<div class="spinner" style="width:28px;height:28px;border-width:2px;margin:20px auto;"></div>';
+  const res = await fetch('/api/items');
+  allItemsCache = await res.json();
+  renderAssignList();
+}
+
+function renderAssignList() {
+  const list = document.getElementById('assign-items-list');
+  let filtered = allItemsCache;
+
+  // Exclude items already in this cell
+  filtered = filtered.filter(it => it.cell_id !== selectedCellId);
+
+  if (assignFilterUnplaced) filtered = filtered.filter(it => !it.cell_id);
+
+  if (assignSearchQuery) {
+    const lq = assignSearchQuery.toLowerCase();
+    filtered = filtered.filter(it => {
+      if (it.name.toLowerCase().includes(lq)) return true;
+      if (it.notes && it.notes.toLowerCase().includes(lq)) return true;
+      if (it.fields) return Object.values(it.fields).some(v => v && String(v).toLowerCase().includes(lq));
+      return false;
+    });
+  }
+
+  document.getElementById('assign-count').textContent = `Найдено: ${filtered.length}`;
+
+  if (filtered.length === 0) {
+    list.innerHTML = `<div style="text-align:center;color:var(--text-muted);padding:32px;font-size:0.87rem;">
+      ${assignSearchQuery ? `${getIconSvg('search')} Ничего не найдено` : `${getIconSvg('alertCircle')} Нет доступных предметов`}</div>`;
+    return;
+  }
+
+  list.innerHTML = filtered.map(item => {
+    const cat = item.category;
+    const color = catColor(cat);
+    const loc = item.location
+      ? `<span style="color:#38bdf8;font-size:0.72rem;">${getIconSvg('mapPin')} ${escHtml(item.location.module_name)} · ${escHtml(item.location.cell_name)}</span>`
+      : `<span style="color:var(--text-muted);font-size:0.72rem;">Не размещён</span>`;
+    const subInfo = cat?.fields
+      ? cat.fields.filter(f => item.fields?.[f.key] && f.type !== 'textarea').slice(0,2).map(f => item.fields[f.key]).join(' · ')
+      : '';
+    return `<div class="assign-item-row" onclick="assignItemToCell(${item.id})">
+      <div class="cell-item-icon" style="background:${color}22;flex-shrink:0;width:34px;height:34px;">${getIconSvg(cat?.icon || 'box')}</div>
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:0.88rem;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(item.name)}</div>
+        <div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">${cat ? escHtml(cat.name) : '—'}${subInfo ? ' · ' + escHtml(subInfo) : ''}</div>
+        <div style="margin-top:3px;">${loc}</div>
+      </div>
+      <button class="btn btn-primary btn-sm" style="flex-shrink:0;" onclick="event.stopPropagation();assignItemToCell(${item.id})"><svg-icon name="plus"></svg-icon> Сюда</button>
+    </div>`;
+  }).join('');
+}
+
+async function assignItemToCell(itemId) {
+  // Запоминаем старую ячейку ДО переноса, чтобы потом обновить её визуал
+  const item = allItemsCache.find(it => it.id === itemId);
+  const prevCellId = item?.cell_id || null;
+
+  try {
+    await fetch(`/api/items/${itemId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cell_id: selectedCellId })
+    });
+
+    // Обновляем целевую ячейку
+    await reloadCell(selectedCellId);
+    renderSidebarItems(selectedCellId);
+    updateDrawerCell(selectedCellId);
+
+    // Если предмет был в другой ячейке этого же ящика — убираем его оттуда визуально
+    if (prevCellId && prevCellId !== selectedCellId && cellItems[prevCellId] !== undefined) {
+      await reloadCell(prevCellId);
+      updateDrawerCell(prevCellId);
+    }
+
+    document.getElementById('assign-item-modal').classList.remove('open');
+    showToast(prevCellId ? 'Предмет перемещён из другой ячейки' : 'Предмет добавлен в ячейку');
+  } catch(e) { showToast('Ошибка: ' + e.message, 'error'); }
+}
+
+document.getElementById('assign-search').addEventListener('input', e => {
+  assignSearchQuery = e.target.value.trim();
+  renderAssignList();
+});
+
+document.getElementById('assign-filter-unplaced').addEventListener('change', e => {
+  assignFilterUnplaced = e.target.checked;
+  renderAssignList();
+});
+
+document.getElementById('btn-assign-cancel').addEventListener('click', () =>
+  document.getElementById('assign-item-modal').classList.remove('open'));
+document.getElementById('assign-item-modal').addEventListener('click', e => {
+  if (e.target === e.currentTarget) document.getElementById('assign-item-modal').classList.remove('open');
+});
+
+loadAll();
+</script>
+</body>
+</html>

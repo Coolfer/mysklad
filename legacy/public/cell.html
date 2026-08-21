@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ячейка — MySklad</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json" />
+  <style>
+    .cell-hero-bg { position:fixed;inset:0;background:radial-gradient(ellipse at 50% 0%,rgba(249,115,22,.12) 0%,transparent 60%);pointer-events:none; }
+  </style>
+</head>
+<body>
+<header class="header">
+  <div class="container">
+    <div class="header-inner">
+      <a href="/" class="logo"><div class="logo-icon"><svg-icon name="box"></svg-icon></div><div class="logo-text">My<span>Sklad</span></div></a>
+      <a href="/" class="btn btn-ghost btn-sm"><svg-icon name="arrowLeft"></svg-icon> На главную</a>
+    </div>
+  </div>
+</header>
+
+<div class="cell-hero-bg"></div>
+
+<div class="cell-page" id="cell-page">
+  <div class="spinner"></div>
+</div>
+
+<div class="toast-container" id="toast-container"></div>
+<script src="app.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const cellId = params.get('id');
+
+async function loadCell() {
+  const page = document.getElementById('cell-page');
+  if (!cellId) { page.innerHTML = renderError('Не найдено','Отсутствует id'); return; }
+  try {
+    const [cellRes, itemsRes] = await Promise.all([
+      fetch(`/api/cells/${cellId}`),
+      fetch(`/api/cells/${cellId}/items`)
+    ]);
+    if (!cellRes.ok) throw new Error('Ячейка не найдена');
+    const cell = await cellRes.json();
+    const items = await itemsRes.json();
+    const cellName = String.fromCharCode(65 + cell.row_index) + (cell.col_index + 1);
+    document.title = `Ячейка ${cellName} — ${cell.module_name} — MySklad`;
+    page.innerHTML = renderCard(cell, items, cellName);
+  } catch (e) {
+    page.innerHTML = renderError('Ячейка не найдена', e.message);
+  }
+}
+
+function renderCard(cell, items, cellName) {
+  const updatedDate = cell.updated_at ? new Date(cell.updated_at+'Z').toLocaleString('ru-RU') : '—';
+  const itemsHtml = items.length > 0
+    ? items.map(item => renderItemBlock(item)).join('')
+    : `<div class="cell-empty-msg">${getIconSvg('alertCircle')} Ячейка пуста</div>`;
+
+  return `<div class="cell-card">
+    <div class="cell-card-header">
+      <div class="cell-number-badge">${cellName}</div>
+      <div class="cell-module-name">
+        <a href="/module.html?id=${cell.module_id}" style="color:var(--text-muted);text-decoration:none;display:inline-flex;align-items:center;gap:6px;">${getIconSvg('box')} ${escHtml(cell.module_name)}</a>
+      </div>
+      ${items.length > 0 ? `<div style="margin-top:8px;"><span class="badge badge-orange">${items.length} ${items.length===1?'предмет':items.length<5?'предмета':'предметов'}</span></div>` : ''}
+    </div>
+
+    ${itemsHtml}
+
+    <div style="margin-top:20px;display:flex;gap:10px;flex-direction:column;">
+      <a href="/module.html?id=${cell.module_id}" class="btn btn-primary" style="justify-content:center;">${getIconSvg('box')} Открыть ящик</a>
+      <a href="/api/cells/${cell.id}/qr" download="QR_${escHtml(cell.module_name)}_${cellName}.png" class="btn btn-ghost" style="justify-content:center;">${getIconSvg('download')} Скачать QR-код</a>
+    </div>
+  </div>`;
+}
+
+function renderItemBlock(item) {
+  const cat = item.category;
+  const color = catColor(cat);
+
+  const fieldRows = cat?.fields
+    ? cat.fields.filter(f => item.fields?.[f.key] && f.type !== 'textarea').map(f =>
+        `<div class="item-field-key">${escHtml(f.label)}</div><div class="item-field-val">${escHtml(String(item.fields[f.key]))}</div>`
+      ).join('')
+    : '';
+
+  const notes = item.fields ? Object.entries(item.fields).find(([k,v]) => {
+    const field = cat?.fields?.find(f=>f.key===k);
+    return field?.type==='textarea' && v;
+  }) : null;
+
+  return `<div class="cell-item-block" style="border-left:3px solid ${color};">
+    <div class="cell-item-block-header">
+      <div class="cell-item-block-icon" style="background:${color}22;">${getIconSvg(cat?.icon || 'box')}</div>
+      <div>
+        <div class="cell-item-block-name">${escHtml(item.name)}</div>
+        <div class="cell-item-block-cat">${cat?escHtml(cat.name):'Без категории'}</div>
+      </div>
+    </div>
+    ${fieldRows ? `<div class="item-fields-table">${fieldRows}</div>` : ''}
+    ${notes ? `<div style="margin-top:8px;font-size:0.82rem;color:var(--text-secondary);border-top:1px solid var(--border);padding-top:8px;">${escHtml(notes[1])}</div>` : ''}
+    ${item.notes ? `<div style="margin-top:6px;font-size:0.82rem;color:var(--text-muted);font-style:italic;">${escHtml(item.notes)}</div>` : ''}
+  </div>`;
+}
+
+function renderError(title, msg) {
+  return `<div class="cell-card" style="text-align:center;">
+    <div style="font-size:3rem;margin-bottom:16px;color:var(--accent);"><svg-icon name="alertCircle" style="width:48px;height:48px;"></svg-icon></div>
+    <h2 style="margin-bottom:8px;">${escHtml(title)}</h2>
+    <p style="margin-bottom:20px;">${escHtml(msg)}</p>
+    <a href="/" class="btn btn-primary"><svg-icon name="arrowLeft"></svg-icon> На главную</a>
+  </div>`;
+}
+
+loadCell();
+</script>
+</body>
+</html>

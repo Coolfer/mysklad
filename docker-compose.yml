@@ -1,0 +1,15 @@
+services:
+  mysklad:
+    build: .
+    image: mysklad:2
+    container_name: mysklad
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      # база, загруженные фото и резервные копии живут здесь
+      - ./data:/data
+    environment:
+      TZ: Europe/Moscow
+      # Раскомментируй, если нужен пароль (логин: sklad)
+      # MYSKLAD_PASSWORD: "поменяй-меня"

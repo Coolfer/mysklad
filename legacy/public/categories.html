@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Категории — MySklad</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json" />
+</head>
+<body>
+<header class="header">
+  <div class="container">
+    <div class="header-inner">
+      <a href="/" class="logo"><div class="logo-icon"><svg-icon name="box"></svg-icon></div><div class="logo-text">My<span>Sklad</span></div></a>
+      <nav class="nav-tabs">
+        <a href="/" class="nav-tab"><svg-icon name="box"></svg-icon> Ящики</a>
+        <a href="/items.html" class="nav-tab"><svg-icon name="search"></svg-icon> Предметы</a>
+        <a href="/categories.html" class="nav-tab active"><svg-icon name="tag"></svg-icon> Категории</a>
+      </nav>
+      <button class="btn btn-primary" id="btn-add-cat"><svg-icon name="plus"></svg-icon> Категория</button>
+    </div>
+  </div>
+</header>
+
+<main class="container" style="padding: 8px 0 60px; position:relative; z-index:1;">
+  <div class="page-title-section">
+    <div>
+      <h1>Категории</h1>
+      <p id="cat-subtitle" style="margin-top:4px; font-size:0.9rem;">Загрузка...</p>
+    </div>
+    <div style="display:flex; gap:10px;">
+      <a href="/setup.html" class="btn btn-ghost"><svg-icon name="settings"></svg-icon> Мастер настройки</a>
+    </div>
+  </div>
+  <div id="cats-container"><div class="spinner"></div></div>
+</main>
+
+<!-- Modal: Create/Edit Category -->
+<div class="modal-overlay" id="cat-modal">
+  <div class="modal modal-lg">
+    <h2 class="modal-title"><span id="cat-modal-icon-preview"><svg-icon name="tag"></svg-icon></span><span id="cat-modal-title">Новая категория</span></h2>
+    <div class="modal-scrollable">
+      <div style="display:grid; grid-template-columns:1fr 80px 1fr; gap:12px; margin-bottom:16px;">
+        <div class="form-group">
+          <label class="form-label">Название</label>
+          <input class="form-input" id="cat-name" type="text" placeholder="Резисторы" autocomplete="off" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Иконка</label>
+          <input class="form-input" id="cat-icon" type="text" placeholder="🔧" style="text-align:center; font-size:1.3rem;" maxlength="20" oninput="document.getElementById('cat-modal-icon-preview').innerHTML=getIconSvg(this.value || 'tag')" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Цвет</label>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;" id="color-picker">
+            <!-- injected by JS -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Fields editor -->
+      <div class="form-group">
+        <label class="form-label" style="margin-bottom:8px;">Поля категории</label>
+        <div class="fields-editor" id="fields-editor"></div>
+        <button class="add-field-btn" id="btn-add-field" type="button">
+          <svg-icon name="plus"></svg-icon>
+          Добавить поле
+        </button>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btn-cat-cancel">Отмена</button>
+      <button class="btn btn-primary" id="btn-cat-save">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Confirm Delete -->
+<div class="modal-overlay" id="delete-modal">
+  <div class="modal" style="max-width:380px; text-align:center;">
+    <div style="font-size:3rem; margin-bottom:16px; color: var(--accent);"><svg-icon name="trash" style="width:48px;height:48px;"></svg-icon></div>
+    <h2 style="margin-bottom:8px;">Удалить категорию?</h2>
+    <p id="delete-modal-text" style="margin-bottom:24px;"></p>
+    <div style="display:flex; gap:10px; justify-content:center;">
+      <button class="btn btn-ghost" id="btn-del-cancel">Отмена</button>
+      <button class="btn btn-danger" id="btn-del-confirm">Удалить</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-container" id="toast-container"></div>
+<script src="app.js"></script>
+<script>
+const COLORS = ['#f97316','#ef4444','#8b5cf6','#3b82f6','#14b8a6','#10b981','#f59e0b','#ec4899','#6366f1','#84cc16','#0ea5e9','#6b7280'];
+const FIELD_TYPES = [
+  { value: 'text', label: 'Текст' },
+  { value: 'number', label: 'Число' },
+  { value: 'select', label: 'Список' },
+  { value: 'textarea', label: 'Многостр.' },
+  { value: 'checkbox', label: 'Да/Нет' },
+];
+
+let cats = [];
+let editingCatId = null;
+let deletingCatId = null;
+let currentFields = [];
+let selectedColor = '#f97316';
+
+// ── Color picker ──────────────────────────────────────────────────────────────
+function renderColorPicker(active) {
+  selectedColor = active || COLORS[0];
+  document.getElementById('color-picker').innerHTML = COLORS.map(c =>
+    `<div onclick="selectColor('${c}')" id="clr-${c.slice(1)}"
+      style="width:24px;height:24px;border-radius:6px;background:${c};cursor:pointer;border:2px solid ${c === selectedColor ? 'white' : 'transparent'};transition:all .15s;"></div>`
+  ).join('');
+}
+
+function selectColor(c) {
+  selectedColor = c;
+  document.querySelectorAll('[id^="clr-"]').forEach(el => {
+    const elC = '#' + el.id.slice(4);
+    el.style.borderColor = elC === c ? 'white' : 'transparent';
+  });
+}
+
+// ── Fields editor ─────────────────────────────────────────────────────────────
+function renderFieldsEditor() {
+  const editor = document.getElementById('fields-editor');
+  if (currentFields.length === 0) {
+    editor.innerHTML = `<div style="text-align:center; color:var(--text-muted); font-size:0.85rem; padding:16px;">
+      Нет полей. Добавьте первое поле ↓</div>`;
+    return;
+  }
+  editor.innerHTML = currentFields.map((f, i) => {
+    const typeLabel = FIELD_TYPES.find(t => t.value === f.type)?.label || f.type;
+    const hasOptions = f.type === 'select';
+    return `
+    <div class="field-item" data-index="${i}">
+      <div class="field-item-header">
+        <span class="field-item-label">${escHtml(f.label) || '<em style="color:var(--text-muted)">Без названия</em>'}</span>
+        <span class="field-item-type">${typeLabel}</span>
+        <div class="field-item-controls">
+          ${i > 0 ? `<button class="field-btn" onclick="moveField(${i},-1)" title="Вверх">↑</button>` : ''}
+          ${i < currentFields.length-1 ? `<button class="field-btn" onclick="moveField(${i},1)" title="Вниз">↓</button>` : ''}
+          <button class="field-btn danger" onclick="removeField(${i})" title="Удалить">✕</button>
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 100px; gap:8px;">
+        <input class="form-input" style="padding:7px 10px;" placeholder="Название поля"
+          value="${escHtml(f.label)}" onchange="updateField(${i},'label',this.value)" />
+        <select class="form-input" style="padding:7px 10px;" onchange="updateFieldType(${i},this.value)">
+          ${FIELD_TYPES.map(t => `<option value="${t.value}" ${t.value===f.type?'selected':''}>${t.label}</option>`).join('')}
+        </select>
+      </div>
+      ${hasOptions ? `<div>
+        <div style="font-size:0.75rem; color:var(--text-muted); margin-bottom:4px;">Варианты (каждый с новой строки):</div>
+        <textarea class="form-textarea" style="min-height:60px;" onchange="updateField(${i},'options',this.value.split('\\n').filter(Boolean))">${(f.options||[]).join('\n')}</textarea>
+      </div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function updateField(i, key, val) { currentFields[i][key] = val; }
+function updateFieldType(i, type) {
+  currentFields[i].type = type;
+  if (type === 'select' && !currentFields[i].options) currentFields[i].options = [];
+  renderFieldsEditor();
+}
+function moveField(i, dir) {
+  const j = i + dir;
+  [currentFields[i], currentFields[j]] = [currentFields[j], currentFields[i]];
+  renderFieldsEditor();
+}
+function removeField(i) { currentFields.splice(i, 1); renderFieldsEditor(); }
+
+document.getElementById('btn-add-field').addEventListener('click', () => {
+  currentFields.push({ key: `field_${Date.now()}`, label: '', type: 'text' });
+  renderFieldsEditor();
+  document.querySelector('.fields-editor')?.lastElementChild?.scrollIntoView({ behavior: 'smooth' });
+});
+
+// ── Load Categories ───────────────────────────────────────────────────────────
+async function loadCats() {
+  const res = await fetch('/api/categories');
+  cats = await res.json();
+  renderCats();
+}
+
+function renderCats() {
+  const container = document.getElementById('cats-container');
+  document.getElementById('cat-subtitle').textContent =
+    cats.length === 0 ? 'Нет категорий — создайте первую или запустите мастер настройки' :
+    `${cats.length} ${pluralize(cats.length,'категория','категории','категорий')}`;
+
+  if (cats.length === 0) {
+    container.innerHTML = `<div class="empty-state">
+      <div class="empty-state-icon" style="color: var(--text-muted);"><svg-icon name="tag" style="width:64px;height:64px;"></svg-icon></div>
+      <h3>Нет категорий</h3>
+      <p>Создайте категорию вручную или запустите мастер настройки с пресетами для ваших увлечений.</p>
+      <div style="display:flex;gap:10px;margin-top:8px; justify-content:center;">
+        <a href="/setup.html" class="btn btn-primary"><svg-icon name="settings"></svg-icon> Мастер настройки</a>
+        <button class="btn btn-ghost" onclick="openCreateModal()"><svg-icon name="plus"></svg-icon> Создать вручную</button>
+      </div>
+    </div>`;
+    return;
+  }
+
+  container.innerHTML = `<div class="categories-grid">${cats.map(cat => {
+    const itemWord = pluralize(cat.itemCount||0,'предмет','предмета','предметов');
+    const fieldWord = pluralize(cat.fields?.length||0,'поле','поля','полей');
+    return `<div class="category-card" onclick="openEditModal(${cat.id})">
+      <div style="position:absolute;top:0;left:0;right:0;height:3px;background:${cat.color};border-radius:${getComputedStyle(document.documentElement).getPropertyValue('--radius-lg')} ${getComputedStyle(document.documentElement).getPropertyValue('--radius-lg')} 0 0;"></div>
+      <div class="category-card-top">
+        <div class="category-card-icon-wrap" style="background:${cat.color}22;">${getIconSvg(cat.icon || 'tag')}</div>
+        <div class="category-card-actions">
+          <button class="btn btn-ghost btn-icon btn-sm" onclick="event.stopPropagation();openEditModal(${cat.id})" title="Редактировать">${getIconSvg('pencil')}</button>
+          <button class="btn btn-danger btn-icon btn-sm" onclick="event.stopPropagation();openDeleteModal(${cat.id})" title="Удалить">${getIconSvg('trash')}</button>
+        </div>
+      </div>
+      <div class="category-card-name">${escHtml(cat.name)}</div>
+      <div class="category-card-meta">
+        <span>${cat.itemCount || 0} ${itemWord}</span>
+        <span>${cat.fields?.length || 0} ${fieldWord}</span>
+      </div>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+// ── Modals ────────────────────────────────────────────────────────────────────
+function openCreateModal() {
+  editingCatId = null;
+  currentFields = [];
+  selectedColor = COLORS[0];
+  document.getElementById('cat-modal-title').textContent = 'Новая категория';
+  document.getElementById('cat-name').value = '';
+  document.getElementById('cat-icon').value = '';
+  document.getElementById('cat-modal-icon-preview').innerHTML = getIconSvg('tag');
+  renderColorPicker(COLORS[0]);
+  renderFieldsEditor();
+  document.getElementById('cat-modal').classList.add('open');
+  setTimeout(() => document.getElementById('cat-name').focus(), 100);
+}
+
+function openEditModal(id) {
+  const cat = cats.find(c => c.id === id);
+  if (!cat) return;
+  editingCatId = id;
+  currentFields = JSON.parse(JSON.stringify(cat.fields || []));
+  selectedColor = cat.color || COLORS[0];
+  document.getElementById('cat-modal-title').textContent = 'Редактировать категорию';
+  document.getElementById('cat-name').value = cat.name;
+  document.getElementById('cat-icon').value = cat.icon || '';
+  document.getElementById('cat-modal-icon-preview').innerHTML = getIconSvg(cat.icon || 'tag');
+  renderColorPicker(cat.color);
+  renderFieldsEditor();
+  document.getElementById('cat-modal').classList.add('open');
+}
+
+function openDeleteModal(id) {
+  deletingCatId = id;
+  const cat = cats.find(c => c.id === id);
+  document.getElementById('delete-modal-text').textContent =
+    `Категория «${cat?.name}» будет удалена. Предметы этой категории станут без категории.`;
+  document.getElementById('delete-modal').classList.add('open');
+}
+
+function closeModals() {
+  document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('open'));
+}
+
+document.getElementById('btn-add-cat').addEventListener('click', openCreateModal);
+document.getElementById('btn-cat-cancel').addEventListener('click', closeModals);
+document.getElementById('btn-del-cancel').addEventListener('click', closeModals);
+document.querySelectorAll('.modal-overlay').forEach(m => m.addEventListener('click', e => { if (e.target === m) closeModals(); }));
+
+document.getElementById('btn-cat-save').addEventListener('click', async () => {
+  const name = document.getElementById('cat-name').value.trim();
+  if (!name) { showToast('Введите название', 'error'); return; }
+
+  // Normalize field keys
+  const fields = currentFields.map((f, i) => ({
+    ...f,
+    key: f.key && !f.key.startsWith('field_') ? f.key : (f.label ? f.label.toLowerCase().replace(/\s+/g,'_').replace(/[^\w]/g,'') || `field_${i}` : `field_${i}`),
+    label: f.label || `Поле ${i+1}`
+  }));
+
+  const btn = document.getElementById('btn-cat-save');
+  btn.disabled = true;
+
+  try {
+    const body = { name, icon: document.getElementById('cat-icon').value || '', color: selectedColor, fields };
+    const url = editingCatId ? `/api/categories/${editingCatId}` : '/api/categories';
+    const method = editingCatId ? 'PUT' : 'POST';
+    const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error('Ошибка сервера');
+    await loadCats();
+    closeModals();
+    showToast(editingCatId ? 'Категория обновлена' : 'Категория создана');
+  } catch (e) {
+    showToast('Ошибка: ' + e.message, 'error');
+  } finally { btn.disabled = false; }
+});
+
+document.getElementById('btn-del-confirm').addEventListener('click', async () => {
+  await fetch(`/api/categories/${deletingCatId}`, { method: 'DELETE' });
+  await loadCats();
+  closeModals();
+  showToast('Категория удалена');
+});
+
+loadCats();
+</script>
+</body>
+</html>

@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MySklad — Инвентаризация склада</title>
+  <meta name="description" content="Управление ящиками-органайзерами: ячейки, QR-коды, инвентаризация" />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json" />
+</head>
+<body>
+
+<header class="header">
+  <div class="container">
+    <div class="header-inner">
+      <a href="/" class="logo">
+        <div class="logo-icon"><svg-icon name="box"></svg-icon></div>
+        <div class="logo-text">My<span>Sklad</span></div>
+      </a>
+      <nav class="nav-tabs">
+        <a href="/" class="nav-tab active"><svg-icon name="box"></svg-icon> Ящики</a>
+        <a href="/items.html" class="nav-tab"><svg-icon name="search"></svg-icon> Предметы</a>
+        <a href="/categories.html" class="nav-tab"><svg-icon name="tag"></svg-icon> Категории</a>
+      </nav>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <div class="search-bar-wrapper">
+          <svg-icon name="search" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none; width: 15px; height: 15px;"></svg-icon>
+          <input class="search-bar" id="global-search" type="text" placeholder="Найти предмет..." autocomplete="off" />
+          <div class="search-results-dropdown" id="search-dropdown"></div>
+        </div>
+        <button class="btn btn-primary" id="btn-add-module"><svg-icon name="plus"></svg-icon> Ящик</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="container" style="padding-top: 8px; padding-bottom: 48px; position: relative; z-index: 1;">
+
+  <!-- Stats bar -->
+  <div class="stats-bar" id="stats-bar" style="display:none;">
+    <div class="stat-item"><div class="stat-value" id="stat-modules">0</div><div class="stat-label">Ящиков</div></div>
+    <div class="stat-item"><div class="stat-value" id="stat-items">0</div><div class="stat-label">Предметов</div></div>
+    <div class="stat-item"><div class="stat-value" id="stat-categories">0</div><div class="stat-label">Категорий</div></div>
+    <div class="stat-item"><div class="stat-value" id="stat-placed">0</div><div class="stat-label">Размещено</div></div>
+    <div style="margin-left:auto; display:flex; align-items:center;">
+      <a href="/setup.html" class="btn btn-ghost btn-sm"><svg-icon name="settings"></svg-icon> Настройка</a>
+    </div>
+  </div>
+
+  <div style="padding: 16px 0 24px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
+    <div>
+      <h1>Мои ящики</h1>
+      <p id="subtitle" style="margin-top: 4px; font-size: 0.9rem;">Загрузка...</p>
+    </div>
+  </div>
+
+  <div id="modules-container"><div class="spinner"></div></div>
+</main>
+
+<!-- ─── Modal: Create/Edit Module ──────────────────────────────────────────── -->
+<div class="modal-overlay" id="modal-overlay">
+  <div class="modal">
+    <h2 class="modal-title"><span><svg-icon name="box"></svg-icon></span><span id="modal-title-text">Новый ящик</span></h2>
+    <div class="form-group" style="margin-bottom: 20px;">
+      <label class="form-label" for="input-module-name">Название ящика</label>
+      <input class="form-input" id="input-module-name" type="text" placeholder="Ящик №1 — Резисторы" autocomplete="off" />
+    </div>
+    <div class="form-group">
+      <label class="form-label">Конфигурация рядов</label>
+      <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 12px;">Каждый ряд — количество ячеек сверху вниз.</p>
+      <div class="rows-config-editor" id="rows-config-editor"></div>
+      <button class="add-row-btn" id="btn-add-row" type="button" style="margin-top: 8px;">
+        <svg-icon name="plus"></svg-icon>
+        Добавить ряд
+      </button>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btn-modal-cancel">Отмена</button>
+      <button class="btn btn-primary" id="btn-modal-save">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="delete-modal-overlay">
+  <div class="modal" style="max-width: 380px; text-align: center;">
+    <div style="font-size: 3rem; margin-bottom: 16px; color: var(--accent);"><svg-icon name="trash" style="width: 48px; height: 48px;"></svg-icon></div>
+    <h2 style="margin-bottom: 8px;">Удалить ящик?</h2>
+    <p id="delete-modal-text" style="margin-bottom: 24px;"></p>
+    <div style="display: flex; gap: 10px; justify-content: center;">
+      <button class="btn btn-ghost" id="btn-delete-cancel">Отмена</button>
+      <button class="btn btn-danger" id="btn-delete-confirm">Удалить</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-container" id="toast-container"></div>
+<script src="app.js"></script>
+<script>
+let modules = [], editingModuleId = null, deletingModuleId = null;
+let currentRowsConfig = [4,4,4,4,4,2,2];
+let searchDebounce;
+
+// ── Global Search ─────────────────────────────────────────────────────────────
+document.getElementById('global-search').addEventListener('input', e => {
+  clearTimeout(searchDebounce);
+  const q = e.target.value.trim();
+  if (q.length < 2) { document.getElementById('search-dropdown').classList.remove('open'); return; }
+  searchDebounce = setTimeout(() => doSearch(q), 250);
+});
+
+document.getElementById('global-search').addEventListener('blur', () => {
+  setTimeout(() => document.getElementById('search-dropdown').classList.remove('open'), 200);
+});
+
+async function doSearch(q) {
+  const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+  const results = await res.json();
+  const dropdown = document.getElementById('search-dropdown');
+  if (results.length === 0) {
+    dropdown.innerHTML = `<div class="search-no-results">Ничего не найдено</div>`;
+  } else {
+    dropdown.innerHTML = results.slice(0, 8).map(it => {
+      const color = catColor(it.category);
+      const loc = it.location ? `${getIconSvg('mapPin')} ${escHtml(it.location.module_name)} · ${escHtml(it.location.cell_name)}` : 'Не размещён';
+      return `<a class="search-result-item" href="/items.html">
+        <div class="search-result-icon" style="background:${color}22;">${getIconSvg(it.category?.icon || 'box')}</div>
+        <div class="search-result-info">
+          <div class="search-result-name">${escHtml(it.name)}</div>
+          <div class="search-result-sub">${it.category?escHtml(it.category.name):'—'} · ${loc}</div>
+        </div>
+      </a>`;
+    }).join('');
+  }
+  dropdown.classList.add('open');
+}
+
+// ── Stats ─────────────────────────────────────────────────────────────────────
+async function loadStats() {
+  const res = await fetch('/api/stats');
+  const s = await res.json();
+  document.getElementById('stat-modules').textContent = s.modules;
+  document.getElementById('stat-items').textContent = s.items;
+  document.getElementById('stat-categories').textContent = s.categories;
+  document.getElementById('stat-placed').textContent = s.placedItems;
+  document.getElementById('stats-bar').style.display = 'flex';
+
+  if (!s.setupDone && s.modules === 0) {
+    // Redirect to setup
+    window.location.href = '/setup.html';
+  }
+}
+
+// ── Load Modules ──────────────────────────────────────────────────────────────
+async function loadModules() {
+  const res = await fetch('/api/modules');
+  modules = await res.json();
+  renderModules();
+}
+
+function renderModules() {
+  const container = document.getElementById('modules-container');
+  document.getElementById('subtitle').textContent = modules.length === 0
+    ? 'Нет ящиков — создайте первый!' : `${modules.length} ${pluralize(modules.length,'ящик','ящика','ящиков')}`;
+
+  if (modules.length === 0) {
+    container.innerHTML = `<div class="empty-state">
+      <div class="empty-state-icon" style="color: var(--text-muted);"><svg-icon name="box" style="width:64px;height:64px;"></svg-icon></div>
+      <h3>Нет ящиков-органайзеров</h3>
+      <p>Нажмите «+ Ящик», чтобы добавить первый.</p>
+      <button class="btn btn-primary" onclick="openCreateModal()" style="margin-top:8px;"><svg-icon name="plus"></svg-icon> Добавить ящик</button>
+    </div>`;
+    return;
+  }
+  container.innerHTML = `<div class="modules-grid">${modules.map(renderModuleCard).join('')}</div>`;
+}
+
+function renderModuleCard(m) {
+  const totalCells = m.rows_config.reduce((a,b)=>a+b,0);
+  const preview = m.rows_config.map(n=>`<div class="drawer-preview-row">${'<div class="drawer-preview-cell"></div>'.repeat(n)}</div>`).join('');
+  return `<div class="card module-card" onclick="goToModule(${m.id})">
+    <div class="module-card-preview"><div class="drawer-preview">${preview}</div></div>
+    <div class="module-card-info">
+      <div class="module-card-name">${escHtml(m.name)}</div>
+      <div class="module-card-meta">${m.rows_config.length} рядов · ${totalCells} ячеек</div>
+    </div>
+    <div class="module-card-actions">
+      <button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openEditModal(${m.id})"><svg-icon name="pencil"></svg-icon> Изменить</button>
+      <button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();window.open('/api/modules/${m.id}/qr-sheet','_blank')"><svg-icon name="printer"></svg-icon> QR</button>
+      <button class="btn btn-danger btn-sm" onclick="event.stopPropagation();openDeleteModal(${m.id})"><svg-icon name="trash"></svg-icon></button>
+    </div>
+  </div>`;
+}
+
+function goToModule(id) { window.location.href = `/module.html?id=${id}`; }
+
+// ── Rows Config ───────────────────────────────────────────────────────────────
+function renderRowsEditor() {
+  document.getElementById('rows-config-editor').innerHTML = currentRowsConfig.map((n,i)=>`
+    <div class="row-config-item">
+      <span class="row-config-label">Ряд ${String.fromCharCode(65+i)}</span>
+      <input class="row-config-input" type="number" min="1" max="20" value="${n}" onchange="currentRowsConfig[${i}]=Math.max(1,parseInt(this.value)||1)"/>
+      <span style="font-size:0.78rem;color:var(--text-muted);">ячеек</span>
+      <button class="row-config-remove" onclick="removeRow(${i})">✕</button>
+    </div>`).join('');
+}
+
+function removeRow(i) {
+  if (currentRowsConfig.length<=1){showToast('Минимум 1 ряд','error');return;}
+  currentRowsConfig.splice(i,1); renderRowsEditor();
+}
+
+document.getElementById('btn-add-row').addEventListener('click',()=>{
+  currentRowsConfig.push(4); renderRowsEditor();
+  document.getElementById('rows-config-editor').lastElementChild?.scrollIntoView({behavior:'smooth'});
+});
+
+// ── Modals ────────────────────────────────────────────────────────────────────
+function openCreateModal() {
+  editingModuleId=null; currentRowsConfig=[4,4,4,4,4,2,2];
+  document.getElementById('modal-title-text').textContent='Новый ящик';
+  document.getElementById('input-module-name').value='';
+  renderRowsEditor();
+  document.getElementById('modal-overlay').classList.add('open');
+  setTimeout(()=>document.getElementById('input-module-name').focus(),100);
+}
+
+function openEditModal(id) {
+  const m=modules.find(m=>m.id===id); if(!m) return;
+  editingModuleId=id; currentRowsConfig=[...m.rows_config];
+  document.getElementById('modal-title-text').textContent='Редактировать ящик';
+  document.getElementById('input-module-name').value=m.name;
+  renderRowsEditor();
+  document.getElementById('modal-overlay').classList.add('open');
+}
+
+function openDeleteModal(id) {
+  deletingModuleId=id; const m=modules.find(m=>m.id===id);
+  document.getElementById('delete-modal-text').textContent=`Ящик «${m?.name}» и все его ячейки будут удалены. Предметы останутся без местоположения.`;
+  document.getElementById('delete-modal-overlay').classList.add('open');
+}
+
+document.getElementById('btn-add-module').addEventListener('click', openCreateModal);
+['btn-modal-cancel','btn-delete-cancel'].forEach(id=>document.getElementById(id).addEventListener('click',()=>document.querySelectorAll('.modal-overlay').forEach(m=>m.classList.remove('open'))));
+document.querySelectorAll('.modal-overlay').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)m.classList.remove('open');}));
+
+document.getElementById('btn-modal-save').addEventListener('click', async () => {
+  const name=document.getElementById('input-module-name').value.trim();
+  if(!name){showToast('Введите название','error');return;}
+  document.querySelectorAll('.row-config-input').forEach((inp,i)=>{currentRowsConfig[i]=Math.max(1,parseInt(inp.value)||1);});
+  const btn=document.getElementById('btn-modal-save'); btn.disabled=true; btn.textContent='Сохранение...';
+  try {
+    const url=editingModuleId?`/api/modules/${editingModuleId}`:'/api/modules';
+    const method=editingModuleId?'PUT':'POST';
+    const res=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify({name,rows_config:currentRowsConfig})});
+    if(!res.ok) throw new Error('Ошибка');
+    const saved=await res.json();
+    if(editingModuleId) modules=modules.map(m=>m.id===editingModuleId?saved:m); else modules.push(saved);
+    renderModules(); loadStats();
+    document.getElementById('modal-overlay').classList.remove('open');
+    showToast(editingModuleId?'Ящик обновлён':'Ящик создан');
+  } catch(e){showToast('Ошибка: '+e.message,'error');}
+  finally{btn.disabled=false; btn.textContent='Сохранить';}
+});
+
+document.getElementById('btn-delete-confirm').addEventListener('click', async () => {
+  await fetch(`/api/modules/${deletingModuleId}`,{method:'DELETE'});
+  modules=modules.filter(m=>m.id!==deletingModuleId); renderModules(); loadStats();
+  document.getElementById('delete-modal-overlay').classList.remove('open');
+  showToast('Ящик удалён');
+});
+
+loadStats(); loadModules();
+</script>
+</body>
+</html>

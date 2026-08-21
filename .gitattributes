@@ -1,0 +1,5 @@
+# Один и тот же перевод строки в репозитории независимо от системы
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

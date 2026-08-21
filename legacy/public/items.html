@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Предметы — MySklad</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json" />
+</head>
+<body>
+<header class="header">
+  <div class="container">
+    <div class="header-inner">
+      <a href="/" class="logo"><div class="logo-icon"><svg-icon name="box"></svg-icon></div><div class="logo-text">My<span>Sklad</span></div></a>
+      <nav class="nav-tabs">
+        <a href="/" class="nav-tab"><svg-icon name="box"></svg-icon> Ящики</a>
+        <a href="/items.html" class="nav-tab active"><svg-icon name="search"></svg-icon> Предметы</a>
+        <a href="/categories.html" class="nav-tab"><svg-icon name="tag"></svg-icon> Категории</a>
+      </nav>
+      <div class="search-bar-wrapper" style="max-width:280px;">
+        <svg-icon name="search" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none; width: 15px; height: 15px;"></svg-icon>
+        <input class="search-bar" id="search-input" type="text" placeholder="Поиск предметов..." autocomplete="off" />
+      </div>
+      <button class="btn btn-primary" id="btn-add-item"><svg-icon name="plus"></svg-icon> Предмет</button>
+    </div>
+  </div>
+</header>
+
+<main class="container" style="padding: 8px 0 60px; position:relative; z-index:1;">
+  <div class="page-title-section">
+    <div>
+      <h1>Предметы</h1>
+      <p id="items-subtitle" style="margin-top:4px; font-size:0.9rem;">Загрузка...</p>
+    </div>
+    <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+      <label style="display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--text-secondary);cursor:pointer;user-select:none;">
+        <input type="checkbox" id="filter-unplaced" style="accent-color:var(--accent);width:15px;height:15px;" />
+        Только не размещённые
+      </label>
+      <button class="btn btn-ghost btn-sm" id="btn-bulk-toggle" onclick="toggleSelectAllMode()" style="display:none;">
+        <svg-icon name="check"></svg-icon> Выбрать все
+      </button>
+    </div>
+  </div>
+
+  <!-- Category filter chips -->
+  <div class="filter-chips" id="filter-chips"></div>
+
+  <!-- Items grid -->
+  <div id="items-container"><div class="spinner"></div></div>
+</main>
+
+<!-- ─── Add/Edit Item Modal ─────────────────────────────────────────────────── -->
+<div class="modal-overlay" id="item-modal">
+  <div class="modal modal-lg">
+    <h2 class="modal-title"><span id="item-modal-icon"><svg-icon name="box"></svg-icon></span><span id="item-modal-title">Новый предмет</span></h2>
+    <div class="modal-scrollable">
+
+      <div class="modal-section">
+        <div class="modal-section-title">Основное</div>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label class="form-label">Название *</label>
+          <input class="form-input" id="item-name" type="text" placeholder="Резистор 10кОм" autocomplete="off" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Категория</label>
+          <div id="item-cat-wrap"></div>
+        </div>
+      </div>
+
+      <div class="modal-section" id="cat-fields-section" style="display:none;">
+        <div class="modal-section-title">Поля категории</div>
+        <div id="cat-fields-container"></div>
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-section-title">Местоположение</div>
+        <div class="cell-location-picker">
+          <div class="form-group">
+            <label class="form-label">Ящик</label>
+            <div id="item-module-wrap"></div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Ячейка</label>
+            <div id="item-cell-wrap"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-section-title">Заметки</div>
+        <textarea class="form-textarea" id="item-notes" placeholder="Дополнительная информация..."></textarea>
+      </div>
+
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-danger btn-sm" id="btn-item-delete" style="margin-right:auto;display:none;"><svg-icon name="trash"></svg-icon> Удалить</button>
+      <button class="btn btn-ghost" id="btn-item-cancel">Отмена</button>
+      <button class="btn btn-primary" id="btn-item-save">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- ─── Bulk Actions Bar ─────────────────────────────────────────────────────── -->
+<div class="bulk-bar" id="bulk-bar">
+  <div class="container bulk-bar-inner">
+    <div class="bulk-count">Выбрано: <span id="bulk-select-count">0</span></div>
+    
+    <div class="bulk-actions">
+      <!-- Bulk Move Action -->
+      <div class="bulk-action-dropdown-wrap">
+        <button class="btn btn-ghost btn-sm" id="btn-bulk-move" onclick="togglePopover('bulk-move')">
+          <svg-icon name="mapPin"></svg-icon> Переместить
+        </button>
+        <div class="bulk-action-popover" id="popover-bulk-move">
+          <div class="form-group" style="margin-bottom:8px;">
+            <label class="form-label" style="font-size:0.75rem;">Ящик</label>
+            <div id="bulk-module-wrap"></div>
+          </div>
+          <div class="form-group" style="margin-bottom:12px;">
+            <label class="form-label" style="font-size:0.75rem;">Ячейка</label>
+            <div id="bulk-cell-wrap"></div>
+          </div>
+          <div style="display:flex;gap:6px;justify-content:flex-end;">
+            <button class="btn btn-ghost btn-sm" onclick="togglePopover('bulk-move')">Отмена</button>
+            <button class="btn btn-primary btn-sm" id="btn-bulk-move-save">Применить</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bulk Category Action -->
+      <div class="bulk-action-dropdown-wrap">
+        <button class="btn btn-ghost btn-sm" id="btn-bulk-category" onclick="togglePopover('bulk-category')">
+          <svg-icon name="tag"></svg-icon> Категория
+        </button>
+        <div class="bulk-action-popover" id="popover-bulk-category">
+          <div class="form-group" style="margin-bottom:12px;">
+            <label class="form-label" style="font-size:0.75rem;">Категория</label>
+            <div id="bulk-cat-wrap"></div>
+          </div>
+          <div style="display:flex;gap:6px;justify-content:flex-end;">
+            <button class="btn btn-ghost btn-sm" onclick="togglePopover('bulk-category')">Отмена</button>
+            <button class="btn btn-primary btn-sm" id="btn-bulk-category-save">Применить</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bulk Unplace Action -->
+      <button class="btn btn-ghost btn-sm" id="btn-bulk-unplace">
+        <svg-icon name="logOut"></svg-icon> Убрать из ячеек
+      </button>
+
+      <!-- Bulk Delete Action -->
+      <button class="btn btn-danger btn-sm" id="btn-bulk-delete">
+        <svg-icon name="trash"></svg-icon> Удалить
+      </button>
+    </div>
+    <button class="btn btn-ghost btn-sm btn-icon" id="btn-bulk-close" title="Снять выделение">
+      <svg-icon name="x"></svg-icon>
+    </button>
+  </div>
+</div>
+
+<div class="toast-container" id="toast-container"></div>
+<script src="app.js"></script>
+<script>
+let items = [];
+let categories = [];
+let modules = [];
+let activeCatFilter = null;
+let searchQuery = '';
+let filterUnplaced = false;
+let editingItemId = null;
+let currentCatFields = [];
+
+let catSelect = null;
+let moduleSelect = null;
+let cellSelect = null;
+
+let bulkCatSelect = null;
+let bulkModuleSelect = null;
+let bulkCellSelect = null;
+
+const selectedItems = new Set();
+
+// ── Load all data ─────────────────────────────────────────────────────────────
+async function loadAll() {
+  const [itemsRes, catsRes, modsRes] = await Promise.all([
+    fetch('/api/items'), fetch('/api/categories'), fetch('/api/modules')
+  ]);
+  items = await itemsRes.json();
+  categories = await catsRes.json();
+  modules = await modsRes.json();
+  renderFilters();
+  renderItems();
+  initModalSelects();
+  initBulkSelects();
+  updateBulkBar();
+}
+
+function initModalSelects() {
+  const catOpts = [
+    { value: '', label: '— без категории —' },
+    ...categories.map(c => ({ value: String(c.id), label: c.name, icon: c.icon }))
+  ];
+  const modOpts = [
+    { value: '', label: '— не размещён —' },
+    ...modules.map(m => ({ value: String(m.id), label: m.name, icon: '📦' }))
+  ];
+
+  if (catSelect) catSelect.destroy();
+  catSelect = new CustomSelect('item-cat-wrap', catOpts, '', onCatChange);
+
+  if (moduleSelect) moduleSelect.destroy();
+  moduleSelect = new CustomSelect('item-module-wrap', modOpts, '', onModuleChange);
+
+  if (cellSelect) cellSelect.destroy();
+  cellSelect = new CustomSelect('item-cell-wrap', [{ value: '', label: '— выберите ящик —' }], '');
+}
+
+// ── Filters ───────────────────────────────────────────────────────────────────
+function renderFilters() {
+  const chips = document.getElementById('filter-chips');
+  chips.innerHTML = `
+    <button class="filter-chip ${!activeCatFilter ? 'active' : ''}"
+      style="${!activeCatFilter ? 'background:var(--accent);border-color:var(--accent);' : ''}"
+      onclick="setCatFilter(null)">Все</button>
+    ${categories.map(c => `
+      <button class="filter-chip ${activeCatFilter===c.id?'active':''}"
+        style="${activeCatFilter===c.id?`background:${c.color};border-color:${c.color};`:'border-left:3px solid '+c.color+';'}"
+        onclick="setCatFilter(${c.id})">${getIconSvg(c.icon)} ${escHtml(c.name)}</button>
+    `).join('')}`;
+}
+
+function setCatFilter(id) {
+  activeCatFilter = id;
+  renderFilters();
+  renderItems();
+}
+
+document.getElementById('search-input').addEventListener('input', e => {
+  searchQuery = e.target.value;
+  renderItems();
+});
+
+document.getElementById('filter-unplaced').addEventListener('change', e => {
+  filterUnplaced = e.target.checked;
+  renderItems();
+});
+
+// ── Render Items ──────────────────────────────────────────────────────────────
+function getFiltered() {
+  let list = items;
+  if (activeCatFilter) list = list.filter(it => it.category_id === activeCatFilter);
+  if (filterUnplaced) list = list.filter(it => !it.cell_id);
+  if (searchQuery) {
+    const lq = searchQuery.toLowerCase();
+    list = list.filter(it => {
+      if (it.name.toLowerCase().includes(lq)) return true;
+      if (it.notes && it.notes.toLowerCase().includes(lq)) return true;
+      if (it.fields) return Object.values(it.fields).some(v => v && String(v).toLowerCase().includes(lq));
+      return false;
+    });
+  }
+  return list;
+}
+
+function renderItems() {
+  const container = document.getElementById('items-container');
+  const filtered = getFiltered();
+  const total = items.length;
+  document.getElementById('items-subtitle').textContent =
+    `${filtered.length} из ${total} ${pluralize(total,'предмет','предмета','предметов')}`;
+
+  document.getElementById('btn-bulk-toggle').style.display = filtered.length > 0 ? 'inline-flex' : 'none';
+
+  if (filtered.length === 0) {
+    container.innerHTML = `<div class="empty-state">
+      <div class="empty-state-icon" style="color: var(--text-muted);"><svg-icon name="box" style="width:64px;height:64px;"></svg-icon></div>
+      <h3>${searchQuery ? 'Ничего не найдено' : 'Нет предметов'}</h3>
+      <p>${searchQuery ? 'Попробуйте другой запрос' : 'Добавьте первый предмет'}</p>
+      ${!searchQuery ? '<button class="btn btn-primary" onclick="openCreateModal()" style="margin-top:8px;"><svg-icon name="plus"></svg-icon> Добавить предмет</button>' : ''}
+    </div>`;
+    return;
+  }
+
+  container.innerHTML = `<div class="items-grid">${filtered.map(renderItemCard).join('')}</div>`;
+}
+
+function renderItemCard(item) {
+  const cat = item.category;
+  const color = catColor(cat);
+  const chips = renderItemChips(item, cat);
+  const loc = renderLocationBadge(item.location);
+  const isChecked = selectedItems.has(item.id) ? 'checked' : '';
+  const isSelectedClass = selectedItems.has(item.id) ? 'selected' : '';
+  return `
+    <div class="item-card ${isSelectedClass}" onclick="onCardClick(event, ${item.id})">
+      <div class="item-card-accent" style="background:${color};"></div>
+      <div class="item-card-body">
+        <div class="item-card-header">
+          <input type="checkbox" class="item-card-checkbox" data-id="${item.id}" ${isChecked} onclick="event.stopPropagation(); handleCheckboxChange(this, ${item.id})" />
+          <div class="item-card-icon" style="background:${color}22;">${getIconSvg(cat?.icon || 'box')}</div>
+          <div class="item-card-title-group">
+            <div class="item-card-name">${escHtml(item.name)}</div>
+            <div class="item-card-cat">${cat ? escHtml(cat.name) : '—'}</div>
+          </div>
+          <div class="item-card-actions">
+            <button class="btn btn-danger btn-icon btn-sm" onclick="event.stopPropagation();deleteItem(${item.id})" title="Удалить">${getIconSvg('trash')}</button>
+          </div>
+        </div>
+        ${chips}
+        ${loc}
+      </div>
+    </div>`;
+}
+
+// ── Modal ─────────────────────────────────────────────────────────────────────
+function populateModalSelects() { initModalSelects(); }
+
+async function onCatChange(catId) {
+  const cat = categories.find(c => String(c.id) === String(catId));
+  currentCatFields = cat?.fields || [];
+  const section = document.getElementById('cat-fields-section');
+  const container = document.getElementById('cat-fields-container');
+  document.getElementById('item-modal-icon').innerHTML = getIconSvg(cat?.icon || 'box');
+  if (currentCatFields.length > 0) {
+    section.style.display = 'block';
+    container.innerHTML = renderCategoryFields(currentCatFields, {}, 'ifield');
+  } else {
+    section.style.display = 'none';
+  }
+}
+
+async function onModuleChange(modId) {
+  if (!modId) {
+    cellSelect.setOptions([{ value: '', label: '— выберите ящик —' }], '');
+    return;
+  }
+  const res = await fetch(`/api/modules/${modId}/cells`);
+  const cells = await res.json();
+  const cellOpts = [
+    { value: '', label: '— не указывать ячейку —' },
+    ...cells.map(c => {
+      const letter = String.fromCharCode(65 + c.row_index);
+      return { value: String(c.id), label: `${letter}${c.col_index + 1}` };
+    })
+  ];
+  cellSelect.setOptions(cellOpts, '');
+}
+
+function openCreateModal(presetCellId) {
+  editingItemId = null;
+  currentCatFields = [];
+  document.getElementById('item-modal-title').textContent = 'Новый предмет';
+  document.getElementById('item-name').value = '';
+  document.getElementById('item-notes').value = '';
+  document.getElementById('cat-fields-section').style.display = 'none';
+  document.getElementById('cat-fields-container').innerHTML = '';
+  document.getElementById('item-modal-icon').innerHTML = getIconSvg('box');
+  document.getElementById('btn-item-delete').style.display = 'none';
+  catSelect.setValue('', true);
+  moduleSelect.setValue('', true);
+  cellSelect.setOptions([{ value: '', label: '— выберите ящик —' }], '');
+  document.getElementById('item-modal').classList.add('open');
+  setTimeout(() => document.getElementById('item-name').focus(), 100);
+}
+
+async function openEditModal(id) {
+  const item = items.find(i => i.id === id);
+  if (!item) return;
+  editingItemId = id;
+  const cat = item.category;
+  currentCatFields = cat?.fields || [];
+
+  document.getElementById('item-modal-title').textContent = 'Редактировать предмет';
+  document.getElementById('item-name').value = item.name;
+  document.getElementById('item-notes').value = item.notes || '';
+  document.getElementById('item-modal-icon').innerHTML = getIconSvg(cat?.icon || 'box');
+  document.getElementById('btn-item-delete').style.display = '';
+  catSelect.setValue(String(item.category_id || ''), true);
+
+  // Fields
+  const section = document.getElementById('cat-fields-section');
+  const container = document.getElementById('cat-fields-container');
+  if (currentCatFields.length > 0) {
+    section.style.display = 'block';
+    container.innerHTML = renderCategoryFields(currentCatFields, item.fields || {}, 'ifield');
+  } else {
+    section.style.display = 'none';
+  }
+
+  // Location
+  if (item.location) {
+    moduleSelect.setValue(String(item.location.module_id || ''), true);
+    await onModuleChange(String(item.location.module_id || ''));
+    cellSelect.setValue(String(item.location.cell_id || ''), true);
+  } else {
+    moduleSelect.setValue('', true);
+    cellSelect.setOptions([{ value: '', label: '— выберите ящик —' }], '');
+  }
+
+  document.getElementById('item-modal').classList.add('open');
+}
+
+function closeItemModal() { document.getElementById('item-modal').classList.remove('open'); }
+
+document.getElementById('btn-item-cancel').addEventListener('click', closeItemModal);
+document.getElementById('item-modal').addEventListener('click', e => { if (e.target === e.currentTarget) closeItemModal(); });
+
+document.getElementById('btn-item-save').addEventListener('click', async () => {
+  const name = document.getElementById('item-name').value.trim();
+  if (!name) { showToast('Введите название', 'error'); return; }
+
+  const catId = parseInt(catSelect.getValue()) || null;
+  const cellId = parseInt(cellSelect.getValue()) || null;
+  const notes = document.getElementById('item-notes').value.trim();
+  const fields = readCategoryFieldValues(currentCatFields, 'ifield');
+
+  const btn = document.getElementById('btn-item-save');
+  btn.disabled = true;
+
+  try {
+    const body = { name, category_id: catId, cell_id: cellId, fields, notes };
+    const url = editingItemId ? `/api/items/${editingItemId}` : '/api/items';
+    const method = editingItemId ? 'PUT' : 'POST';
+    const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error('Ошибка сервера');
+    await loadAll();
+    closeItemModal();
+    showToast(editingItemId ? 'Предмет обновлён' : 'Предмет добавлен');
+  } catch (e) {
+    showToast('Ошибка: ' + e.message, 'error');
+  } finally { btn.disabled = false; }
+});
+
+document.getElementById('btn-item-delete').addEventListener('click', async () => {
+  if (!confirm('Удалить предмет?')) return;
+  await deleteItem(editingItemId);
+  closeItemModal();
+});
+
+async function deleteItem(id) {
+  await fetch(`/api/items/${id}`, { method: 'DELETE' });
+  selectedItems.delete(id);
+  updateBulkBar();
+  await loadAll();
+  showToast('Предмет удалён');
+}
+
+document.getElementById('btn-add-item').addEventListener('click', () => openCreateModal());
+
+// ── Bulk Operations Front-end Logic ──────────────────────────────────────────
+function initBulkSelects() {
+  const catOpts = [
+    { value: '', label: '— без категории —' },
+    ...categories.map(c => ({ value: String(c.id), label: c.name, icon: c.icon }))
+  ];
+  const modOpts = [
+    { value: '', label: '— не указывать ящик —' },
+    ...modules.map(m => ({ value: String(m.id), label: m.name, icon: '📦' }))
+  ];
+
+  if (bulkCatSelect) bulkCatSelect.destroy();
+  bulkCatSelect = new CustomSelect('bulk-cat-wrap', catOpts, '', null);
+
+  if (bulkModuleSelect) bulkModuleSelect.destroy();
+  bulkModuleSelect = new CustomSelect('bulk-module-wrap', modOpts, '', onBulkModuleChange);
+
+  if (bulkCellSelect) bulkCellSelect.destroy();
+  bulkCellSelect = new CustomSelect('bulk-cell-wrap', [{ value: '', label: '— выберите ящик —' }], '');
+}
+
+async function onBulkModuleChange(modId) {
+  if (!modId) {
+    bulkCellSelect.setOptions([{ value: '', label: '— не указывать ячейку —' }], '');
+    return;
+  }
+  const res = await fetch(`/api/modules/${modId}/cells`);
+  const cells = await res.json();
+  const cellOpts = [
+    { value: '', label: '— не указывать ячейку —' },
+    ...cells.map(c => {
+      const letter = String.fromCharCode(65 + c.row_index);
+      return { value: String(c.id), label: `${letter}${c.col_index + 1}` };
+    })
+  ];
+  bulkCellSelect.setOptions(cellOpts, '');
+}
+
+function onCardClick(event, id) {
+  if (event.target.closest('.item-card-actions') || event.target.closest('.item-card-checkbox')) return;
+  if (selectedItems.size > 0) {
+    const cb = event.currentTarget.querySelector('.item-card-checkbox');
+    cb.checked = !cb.checked;
+    handleCheckboxChange(cb, id);
+  } else {
+    openEditModal(id);
+  }
+}
+
+function handleCheckboxChange(cb, id) {
+  const card = cb.closest('.item-card');
+  if (cb.checked) {
+    selectedItems.add(id);
+    card.classList.add('selected');
+  } else {
+    selectedItems.delete(id);
+    card.classList.remove('selected');
+  }
+  updateBulkBar();
+}
+
+function toggleSelectAllMode() {
+  const filtered = getFiltered();
+  const allSelected = filtered.every(it => selectedItems.has(it.id));
+  filtered.forEach(it => {
+    if (allSelected) {
+      selectedItems.delete(it.id);
+    } else {
+      selectedItems.add(it.id);
+    }
+  });
+  renderItems();
+  updateBulkBar();
+}
+
+function updateBulkBar() {
+  const bar = document.getElementById('bulk-bar');
+  const countSpan = document.getElementById('bulk-select-count');
+  countSpan.textContent = selectedItems.size;
+  
+  const toggleBtn = document.getElementById('btn-bulk-toggle');
+  if (selectedItems.size > 0) {
+    bar.classList.add('open');
+    toggleBtn.textContent = 'Снять выделение';
+    // override onclick
+    toggleBtn.onclick = () => {
+      selectedItems.clear();
+      renderItems();
+      updateBulkBar();
+    };
+  } else {
+    bar.classList.remove('open');
+    toggleBtn.textContent = 'Выбрать все';
+    toggleBtn.onclick = toggleSelectAllMode;
+    // close all popovers
+    document.querySelectorAll('.bulk-action-popover').forEach(p => p.classList.remove('open'));
+  }
+}
+
+function togglePopover(type) {
+  const popover = document.getElementById(`popover-${type}`);
+  const isOpen = popover.classList.contains('open');
+  document.querySelectorAll('.bulk-action-popover').forEach(p => p.classList.remove('open'));
+  if (!isOpen) popover.classList.add('open');
+}
+
+document.getElementById('btn-bulk-close').addEventListener('click', () => {
+  selectedItems.clear();
+  renderItems();
+  updateBulkBar();
+});
+
+document.addEventListener('mousedown', e => {
+  if (!e.target.closest('.bulk-action-dropdown-wrap')) {
+    document.querySelectorAll('.bulk-action-popover').forEach(p => p.classList.remove('open'));
+  }
+});
+
+// Bulk move save
+document.getElementById('btn-bulk-move-save').addEventListener('click', async () => {
+  if (selectedItems.size === 0) return;
+  const cellId = parseInt(bulkCellSelect.getValue()) || null;
+  const btn = document.getElementById('btn-bulk-move-save');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/items/bulk-update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: Array.from(selectedItems), updates: { cell_id: cellId } })
+    });
+    if (!res.ok) throw new Error('Ошибка сервера');
+    showToast('Местоположение предметов обновлено');
+    selectedItems.clear();
+    updateBulkBar();
+    await loadAll();
+  } catch (e) { showToast('Ошибка: ' + e.message, 'error'); }
+  finally { btn.disabled = false; }
+});
+
+// Bulk category save
+document.getElementById('btn-bulk-category-save').addEventListener('click', async () => {
+  if (selectedItems.size === 0) return;
+  const catId = parseInt(bulkCatSelect.getValue()) || null;
+  const btn = document.getElementById('btn-bulk-category-save');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/items/bulk-update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: Array.from(selectedItems), updates: { category_id: catId } })
+    });
+    if (!res.ok) throw new Error('Ошибка сервера');
+    showToast('Категория предметов обновлена');
+    selectedItems.clear();
+    updateBulkBar();
+    await loadAll();
+  } catch (e) { showToast('Ошибка: ' + e.message, 'error'); }
+  finally { btn.disabled = false; }
+});
+
+// Bulk unplace
+document.getElementById('btn-bulk-unplace').addEventListener('click', async () => {
+  if (selectedItems.size === 0) return;
+  if (!confirm(`Убрать из ячеек ${selectedItems.size} ${pluralize(selectedItems.size, 'предмет', 'предмета', 'предметов')}?`)) return;
+  const btn = document.getElementById('btn-bulk-unplace');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/items/bulk-update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: Array.from(selectedItems), updates: { cell_id: null } })
+    });
+    if (!res.ok) throw new Error('Ошибка сервера');
+    showToast('Предметы убраны из ячеек');
+    selectedItems.clear();
+    updateBulkBar();
+    await loadAll();
+  } catch (e) { showToast('Ошибка: ' + e.message, 'error'); }
+  finally { btn.disabled = false; }
+});
+
+// Bulk delete
+document.getElementById('btn-bulk-delete').addEventListener('click', async () => {
+  if (selectedItems.size === 0) return;
+  if (!confirm(`Удалить выбранные предметы (${selectedItems.size} шт.)?`)) return;
+  const btn = document.getElementById('btn-bulk-delete');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/items/bulk-delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: Array.from(selectedItems) })
+    });
+    if (!res.ok) throw new Error('Ошибка сервера');
+    showToast('Предметы удалены');
+    selectedItems.clear();
+    updateBulkBar();
+    await loadAll();
+  } catch (e) { showToast('Ошибка: ' + e.message, 'error'); }
+  finally { btn.disabled = false; }
+});
+
+loadAll();
+</script>
+</body>
+</html>

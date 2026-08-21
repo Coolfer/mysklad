@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Первоначальная настройка — MySklad</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json" />
+</head>
+<body>
+<header class="header">
+  <div class="container">
+    <div class="header-inner">
+      <a href="/" class="logo">
+        <div class="logo-icon"><svg-icon name="box"></svg-icon></div>
+        <div class="logo-text">My<span>Sklad</span></div>
+      </a>
+      <a href="/" class="btn btn-ghost btn-sm">Пропустить <svg-icon name="arrowLeft" style="transform: rotate(180deg); margin-left: 4px;"></svg-icon></a>
+    </div>
+  </div>
+</header>
+
+<div class="setup-page" id="setup-page">
+
+  <!-- Step indicator -->
+  <div class="setup-step-indicator">
+    <div class="setup-step-dot active" id="dot-1"></div>
+    <div class="setup-step-dot" id="dot-2"></div>
+  </div>
+
+  <!-- Step 1: Choose hobbies -->
+  <div id="step-1">
+    <div class="setup-hero">
+      <div style="font-size: 3rem; margin-bottom: 16px; color: var(--accent);"><svg-icon name="sparkles" style="width: 52px; height: 52px;"></svg-icon></div>
+      <h1 style="margin-bottom: 12px;">Добро пожаловать в MySklad!</h1>
+      <p style="max-width: 500px; margin: 0 auto; font-size: 1rem;">
+        Выберите свои увлечения — мы создадим подходящие категории предметов с нужными полями. Можно выбрать несколько.
+      </p>
+    </div>
+
+    <div class="hobby-grid" id="hobby-grid"></div>
+
+    <div style="display:flex; gap:12px; align-items:center;">
+      <button class="btn btn-primary" id="btn-step1-next" style="padding: 14px 40px; font-size:1rem;">
+        Далее <svg-icon name="arrowLeft" style="transform: rotate(180deg);"></svg-icon>
+      </button>
+      <span style="color: var(--text-muted); font-size: 0.85rem;" id="selected-count">Выбрано: 0</span>
+    </div>
+  </div>
+
+  <!-- Step 2: Preview -->
+  <div id="step-2" style="display:none; width:100%; max-width:700px; display:none; flex-direction:column; align-items:center;">
+    <div class="setup-hero">
+      <div style="font-size: 3rem; margin-bottom: 16px; color: var(--accent);"><svg-icon name="sparkles" style="width: 52px; height: 52px;"></svg-icon></div>
+      <h1 style="margin-bottom: 12px;">Будут созданы категории</h1>
+      <p style="max-width: 500px; margin: 0 auto; font-size: 1rem;" id="preview-subtitle">
+        Все эти категории будут доступны сразу после настройки.
+      </p>
+    </div>
+
+    <div class="setup-categories-preview" id="categories-preview"></div>
+
+    <div style="display:flex; gap:12px;">
+      <button class="btn btn-ghost" id="btn-step2-back"><svg-icon name="arrowLeft"></svg-icon> Назад</button>
+      <button class="btn btn-primary" id="btn-finish" style="padding: 14px 40px; font-size:1rem;">
+        <svg-icon name="box"></svg-icon> Начать работу
+      </button>
+    </div>
+  </div>
+
+</div>
+
+<div class="toast-container" id="toast-container"></div>
+<script src="app.js"></script>
+<script>
+let presets = [];
+let selected = new Set();
+
+async function loadPresets() {
+  const res = await fetch('/api/presets');
+  presets = await res.json();
+  renderHobbies();
+}
+
+function renderHobbies() {
+  const grid = document.getElementById('hobby-grid');
+  grid.innerHTML = presets.map(p => `
+    <div class="hobby-card" id="hobby-${p.id}" onclick="toggleHobby('${p.id}')">
+      <div class="hobby-card-check">${getIconSvg('check')}</div>
+      <div class="hobby-card-icon">${getIconSvg(p.icon)}</div>
+      <div class="hobby-card-name">${escHtml(p.name)}</div>
+      <div class="hobby-card-desc">${escHtml(p.description)}</div>
+    </div>`).join('');
+}
+
+function toggleHobby(id) {
+  if (selected.has(id)) selected.delete(id);
+  else selected.add(id);
+  document.getElementById(`hobby-${id}`).classList.toggle('selected', selected.has(id));
+  document.getElementById('selected-count').textContent = `Выбрано: ${selected.size}`;
+}
+
+document.getElementById('btn-step1-next').addEventListener('click', () => {
+  if (selected.size === 0) {
+    showToast('Выберите хотя бы одно увлечение', 'error');
+    return;
+  }
+  showStep2();
+});
+
+function showStep2() {
+  document.getElementById('step-1').style.display = 'none';
+  const s2 = document.getElementById('step-2');
+  s2.style.display = 'flex';
+
+  document.getElementById('dot-1').className = 'setup-step-dot done';
+  document.getElementById('dot-2').className = 'setup-step-dot active';
+
+  renderPreview();
+}
+
+async function renderPreview() {
+  const preview = document.getElementById('categories-preview');
+  preview.innerHTML = '<div class="spinner" style="margin:20px auto;"></div>';
+
+  // Collect categories from already-loaded presets (now includes categories array)
+  const allCats = [];
+  for (const id of selected) {
+    const p = presets.find(p => p.id === id);
+    if (p && p.categories) {
+      p.categories.forEach(cat => {
+        if (!allCats.find(c => c.name === cat.name)) allCats.push(cat);
+      });
+    }
+  }
+
+  const hobbyNames = Array.from(selected).map(id => {
+    const p = presets.find(p => p.id === id);
+    return p ? `${getIconSvg(p.icon)} ${p.name}` : id;
+  });
+
+  document.getElementById('preview-subtitle').textContent =
+    `Выбрано: ${hobbyNames.join(', ')}. Будет создано ${allCats.length} категорий.`;
+
+  if (allCats.length === 0) {
+    preview.innerHTML = `<div style="text-align:center;color:var(--text-muted);padding:20px;">
+      Нет категорий для отображения</div>`;
+    return;
+  }
+
+  preview.innerHTML = allCats.map(cat => `
+    <div class="preview-cat-row">
+      <div class="preview-cat-icon" style="background:${cat.color}22;">${getIconSvg(cat.icon)}</div>
+      <div style="flex:1; min-width:0;">
+        <div class="preview-cat-name">${escHtml(cat.name)}</div>
+        <div class="preview-cat-fields">${cat.fields?.length || 0} полей: ${(cat.fields||[]).map(f=>f.label).join(', ')}</div>
+      </div>
+      <div style="width:8px;height:8px;border-radius:50%;background:${cat.color};flex-shrink:0;margin-top:2px;"></div>
+    </div>
+  `).join('');
+}
+
+document.getElementById('btn-step2-back').addEventListener('click', () => {
+  document.getElementById('step-2').style.display = 'none';
+  document.getElementById('step-1').style.display = '';
+  document.getElementById('dot-1').className = 'setup-step-dot active';
+  document.getElementById('dot-2').className = 'setup-step-dot';
+});
+
+document.getElementById('btn-finish').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-finish');
+  btn.disabled = true;
+  btn.textContent = 'Создаём категории...';
+  try {
+    const res = await fetch('/api/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hobbyIds: Array.from(selected) })
+    });
+    const data = await res.json();
+    showToast(`✅ Создано ${data.created} категорий!`);
+    setTimeout(() => { window.location.href = '/'; }, 800);
+  } catch (e) {
+    showToast('Ошибка: ' + e.message, 'error');
+    btn.disabled = false;
+    btn.textContent = '🚀 Начать работу';
+  }
+});
+
+loadPresets();
+</script>
+</body>
+</html>
