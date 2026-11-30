@@ -176,7 +176,7 @@ async function recognizeItemFromImage(
     model: config.model,
     temperature: 0.2,
     reasoning_effort: 'low',
-    max_tokens: 1600,
+    max_tokens: 4096,
     messages: [
       {
         role: 'user',
@@ -212,9 +212,16 @@ async function recognizeItemFromImage(
   }
 
   const data = await res.json();
-  const content = data?.choices?.[0]?.message?.content;
+  const choice = data?.choices?.[0];
+  const content = choice?.message?.content;
   const parsed = extractJsonObject(typeof content === 'string' ? content : JSON.stringify(content));
   if (!parsed) {
+    console.error('[AI invalid JSON]', {
+      model: config.model,
+      finish_reason: choice?.finish_reason,
+      usage: data?.usage,
+      contentPreview: String(content || '').slice(0, 300),
+    });
     throw new Error('Модель не вернула корректный JSON. Попробуйте другую vision-модель.');
   }
 
