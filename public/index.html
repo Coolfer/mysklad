@@ -1,37 +1,262 @@
-<!doctype html>
-<html lang="ru" data-theme="dark">
+<!DOCTYPE html>
+<html lang="ru">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f1115">
-  <title>MySklad — инвентаризация мастерской</title>
-  <link rel="stylesheet" href="/css/app.css">
-  <link rel="manifest" href="/manifest.json">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23f97316'/><rect x='22' y='28' width='56' height='16' rx='4' fill='white'/><rect x='22' y='52' width='26' height='20' rx='4' fill='white'/><rect x='54' y='52' width='24' height='20' rx='4' fill='white' opacity='.65'/></svg>">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MySklad — домашний склад</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/css/app.css" />
 </head>
 <body>
+  <div class="app-shell">
+    <!-- Верхняя панель -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span class="brand-name">MySklad</span>
+          <span class="brand-count" id="totalCount">0</span>
+        </div>
 
-<header class="app-header">
-  <a class="logo" href="#/"><span class="logo-mark"></span><span class="logo-text">My<span>Sklad</span></span></a>
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+            <circle cx="9" cy="9" r="6" />
+            <path d="M13.5 13.5L17 17" stroke-linecap="round" />
+          </svg>
+          <input
+            id="searchInput"
+            class="search-input"
+            type="search"
+            placeholder="Поиск по названию, месту, тегам… ( / )"
+            autocomplete="off"
+          />
+          <kbd class="search-kbd" title="Нажмите / для поиска">/</kbd>
+        </div>
 
-  <div class="header-search" id="header-search"></div>
+        <div class="topbar-actions">
+          <div class="view-switch" role="group" aria-label="Режим отображения">
+            <button type="button" class="icon-btn active" id="viewListBtn" title="Список">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M4 6h12M4 10h12M4 14h12" stroke-linecap="round" />
+              </svg>
+            </button>
+            <button type="button" class="icon-btn" id="viewGridBtn" title="Сетка с фото">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+                <rect x="3.5" y="3.5" width="5.5" height="5.5" rx="1.2" />
+                <rect x="11" y="3.5" width="5.5" height="5.5" rx="1.2" />
+                <rect x="3.5" y="11" width="5.5" height="5.5" rx="1.2" />
+                <rect x="11" y="11" width="5.5" height="5.5" rx="1.2" />
+              </svg>
+            </button>
+          </div>
 
-  <nav class="nav-desktop" id="nav-desktop"></nav>
+          <button type="button" class="icon-btn" id="settingsBtn" title="Настройки ИИ">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+              <circle cx="10" cy="10" r="2.6" />
+              <path d="M10 3.2v1.4M10 15.4v1.4M3.2 10h1.4M15.4 10h1.4M5.2 5.2l1 1M13.8 13.8l1 1M14.8 5.2l-1 1M6.2 13.8l-1 1" stroke-linecap="round" />
+            </svg>
+          </button>
 
-  <div class="header-actions">
-    <button class="btn btn-icon btn-ghost" id="btn-scan" title="Сканировать QR"></button>
-    <button class="btn btn-primary btn-sm" id="btn-quick-add">+ Добавить</button>
+          <button type="button" class="btn btn-primary" id="addBtn">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M10 4.5v11M4.5 10h11" stroke-linecap="round" />
+            </svg>
+            <span>Добавить</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Фильтры -->
+      <div class="filters-bar" id="filtersBar">
+        <div class="dropdown" id="locationDropdown">
+          <button type="button" class="dropdown-trigger" aria-haspopup="listbox" aria-expanded="false">
+            <span class="dropdown-prefix">Место:</span>
+            <span class="dropdown-value">Все</span>
+            <svg class="dropdown-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div class="dropdown-menu hidden" role="listbox"></div>
+        </div>
+
+        <div class="dropdown" id="categoryDropdown">
+          <button type="button" class="dropdown-trigger" aria-haspopup="listbox" aria-expanded="false">
+            <span class="dropdown-prefix">Категория:</span>
+            <span class="dropdown-value">Все</span>
+            <svg class="dropdown-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div class="dropdown-menu hidden" role="listbox"></div>
+        </div>
+
+        <button type="button" class="btn-link hidden" id="resetFiltersBtn">Сбросить</button>
+      </div>
+    </header>
+
+    <!-- Основной контент -->
+    <main class="main">
+      <div id="itemsContainer"></div>
+    </main>
   </div>
-</header>
 
-<main class="container" id="view"><div class="spinner"></div></main>
+  <!-- Слайд-овер: Создание / Редактирование позиции -->
+  <div class="drawer-backdrop hidden" id="itemDrawerBackdrop">
+    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+      <div class="drawer-header">
+        <h2 id="drawerTitle">Новая позиция</h2>
+        <button type="button" class="icon-btn" id="closeDrawerBtn" aria-label="Закрыть">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M5 5l10 10M15 5L5 15" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
 
-<nav class="nav-mobile" id="nav-mobile"></nav>
+      <form id="itemForm" class="drawer-body">
+        <input type="hidden" id="itemId" />
 
-<button class="fab" id="fab" title="Быстрое добавление"></button>
+        <!-- Фото + ИИ -->
+        <div class="photo-section">
+          <div class="photo-dropzone" id="photoDropzone" tabindex="0">
+            <img id="photoPreview" class="photo-preview hidden" alt="Превью" />
+            <div class="photo-placeholder" id="photoPlaceholder">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="14" rx="2.5" />
+                <circle cx="8.5" cy="10" r="1.5" />
+                <path d="M21 15l-4.5-4.5a1.5 1.5 0 00-2.1 0L7 18" stroke-linecap="round" />
+              </svg>
+              <span>Нажмите, перетащите фото или вставьте <kbd>Ctrl+V</kbd></span>
+            </div>
+            <input type="file" id="photoInput" accept="image/*" class="hidden" />
+          </div>
 
-<div class="toasts" id="toasts"></div>
+          <div class="photo-controls">
+            <button type="button" class="btn btn-secondary btn-sm" id="pickPhotoBtn">Выбрать фото</button>
+            <button type="button" class="btn btn-ai btn-sm" id="recognizeBtn" disabled>
+              <span class="ai-spark" aria-hidden="true">✦</span>
+              <span id="recognizeBtnText">Распознать ИИ</span>
+            </button>
+            <button type="button" class="btn-link btn-danger-text hidden" id="removePhotoBtn">Удалить фото</button>
+          </div>
+          <div id="aiStatus" class="ai-status hidden"></div>
+        </div>
 
-<script type="module" src="/js/app.js"></script>
+        <div class="field">
+          <label for="itemName">Название <span class="req">*</span></label>
+          <input id="itemName" type="text" required placeholder="Например: Винт М3×12 потайной" />
+        </div>
+
+        <div class="field-row">
+          <div class="field flex-2">
+            <label for="itemLocation">Где лежит</label>
+            <input id="itemLocation" type="text" list="locationsDatalist" placeholder="Стеллаж А · Ящик 3" />
+            <datalist id="locationsDatalist"></datalist>
+            <div class="quick-chips" id="locationChips"></div>
+          </div>
+
+          <div class="field flex-1">
+            <label for="itemCategory">Категория</label>
+            <input id="itemCategory" type="text" list="categoriesDatalist" placeholder="Крепёж" />
+            <datalist id="categoriesDatalist"></datalist>
+            <div class="quick-chips" id="categoryChips"></div>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field flex-1">
+            <label for="itemQuantity">Количество</label>
+            <input id="itemQuantity" type="number" min="0" step="any" value="1" />
+          </div>
+          <div class="field flex-1">
+            <label for="itemUnit">Единица</label>
+            <input id="itemUnit" type="text" list="unitsDatalist" value="шт" placeholder="шт" />
+            <datalist id="unitsDatalist">
+              <option value="шт" />
+              <option value="м" />
+              <option value="уп" />
+              <option value="г" />
+              <option value="л" />
+            </datalist>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="itemTags">Теги</label>
+          <input id="itemTags" type="text" placeholder="М3, нержавейка, потай (через запятую)" />
+        </div>
+
+        <div class="field">
+          <label for="itemNotes">Заметки / характеристики</label>
+          <textarea id="itemNotes" rows="3" placeholder="Номинал, размер, ссылка, совместимость…"></textarea>
+        </div>
+
+        <div class="drawer-footer">
+          <button type="button" class="btn btn-danger-outline hidden" id="deleteItemBtn">Удалить</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary" id="cancelDrawerBtn">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="saveItemBtn">Сохранить</button>
+        </div>
+      </form>
+    </aside>
+  </div>
+
+  <!-- Модальное окно: Настройки ИИ -->
+  <div class="modal-backdrop hidden" id="settingsModalBackdrop">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="drawer-header">
+        <h2 id="settingsTitle">Настройки ИИ-распознавания</h2>
+        <button type="button" class="icon-btn" id="closeSettingsBtn" aria-label="Закрыть">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M5 5l10 10M15 5L5 15" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="settingsForm" class="drawer-body">
+        <div class="field">
+          <label>Провайдер</label>
+          <div class="dropdown dropdown-full" id="providerDropdown">
+            <button type="button" class="dropdown-trigger" aria-haspopup="listbox" aria-expanded="false">
+              <span class="dropdown-value">OpenCode Go (opencode.ai/zen/go/v1)</span>
+              <svg class="dropdown-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="dropdown-menu hidden" role="listbox"></div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="aiBaseUrl">Base URL</label>
+          <input id="aiBaseUrl" type="url" required placeholder="https://opencode.ai/zen/go/v1" />
+        </div>
+
+        <div class="field">
+          <label for="aiApiKey">API-ключ <span id="aiKeyBadge" class="badge-muted"></span></label>
+          <input id="aiApiKey" type="password" autocomplete="off" placeholder="Оставьте пустым, чтобы не менять сохранённый ключ" />
+        </div>
+
+        <div class="field">
+          <label for="aiModel">Модель (с поддержкой vision/фото)</label>
+          <div class="input-with-btn">
+            <input id="aiModel" type="text" list="aiModelsDatalist" placeholder="gemini-3.8-flash" />
+            <datalist id="aiModelsDatalist"></datalist>
+            <button type="button" class="btn btn-secondary btn-sm" id="loadModelsBtn">Загрузить модели</button>
+          </div>
+          <div id="modelsStatus" class="field-hint"></div>
+        </div>
+
+        <div class="drawer-footer">
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="clearKeyBtn">Удалить ключ</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary" id="cancelSettingsBtn">Отмена</button>
+          <button type="submit" class="btn btn-primary">Сохранить</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Лайтбокс для просмотра фото -->
+  <div class="lightbox hidden" id="lightbox">
+    <img id="lightboxImg" alt="Фото позиции" />
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="/js/app.js"></script>
 </body>
 </html>

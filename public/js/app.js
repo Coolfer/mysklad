@@ -1,197 +1,718 @@
-// ─── Точка входа: маршрутизация, шапка, глобальные действия ─────────────────
-import { el, mount, toast, debounce } from './util.js';
-import { icon } from './icons.js';
-import { itemIcon } from './components.js';
-import { api } from './api.js';
-import { store } from './store.js';
-import { openQuickAdd } from './quickadd.js';
-import { openScanner } from './scan.js';
-
-import homeView from './views/home.js';
-import searchView from './views/search.js';
-import placesView from './views/places.js';
-import locationView from './views/location.js';
-import itemView from './views/item.js';
-import categoriesView from './views/categories.js';
-import settingsView from './views/settings.js';
-import historyView from './views/history.js';
-import intakeView from './views/intake.js';
-
-const NAV = [
-  { path: '/', label: 'Обзор', icon: 'home' },
-  { path: '/search', label: 'Поиск', icon: 'search' },
-  { path: '/places', label: 'Места', icon: 'organizer' },
-  { path: '/history', label: 'Журнал', icon: 'history' },
-  { path: '/settings', label: 'Ещё', icon: 'sliders' }
-];
-
-const ROUTES = [
-  { re: /^\/?$/, view: homeView },
-  { re: /^\/search$/, view: searchView },
-  { re: /^\/places$/, view: placesView },
-  { re: /^\/l\/(.+)$/, view: locationView },
-  { re: /^\/i\/(\d+)$/, view: itemView },
-  { re: /^\/categories$/, view: categoriesView },
-  { re: /^\/settings$/, view: settingsView },
-  { re: /^\/history$/, view: historyView },
-  { re: /^\/intake$/, view: intakeView }
-];
-
-export function go(path) {
-  location.hash = '#' + path;
+// Сброс старого Service Worker от v2, если он остался в браузере
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => {
+    regs.forEach((r) => r.unregister());
+  });
 }
 
-export function parseHash() {
-  const raw = location.hash.replace(/^#/, '') || '/';
-  const [path, query] = raw.split('?');
-  return { path: decodeURI(path), params: new URLSearchParams(query || '') };
+const state = {
+  items: [],
+  facets: { locations: [], categories: [] },
+  q: '',
+  location: '',
+  category: '',
+  provider: 'opencode_go',
+  view: localStorage.getItem('mysklad_view') || 'list',
+  selectedFile: null,
+  removePhoto: false,
+  settings: null,
+};
+
+const $ = (id) => document.getElementById(id);
+
+function closeAllDropdowns(exceptId = null) {
+  document.querySelectorAll('.dropdown.open').forEach((el) => {
+    if (el.id === exceptId) return;
+    el.classList.remove('open');
+    el.querySelector('.dropdown-menu')?.classList.add('hidden');
+    el.querySelector('.dropdown-trigger')?.setAttribute('aria-expanded', 'false');
+  });
 }
 
-async function render() {
-  const { path, params } = parseHash();
-  const view = document.getElementById('view');
-  mount(view, el('div', { class: 'spinner' }));
+function renderDropdownOptions(dropdownId, items, currentValue, emptyLabel, onSelect) {
+  const root = $(dropdownId);
+  const menu = root.querySelector('.dropdown-menu');
+  const valEl = root.querySelector('.dropdown-value');
 
-  const match = ROUTES.map((r) => ({ r, m: r.re.exec(path) })).find((x) => x.m);
-  // текущий раздел на body — чтобы стили могли подстроиться (например, убрать
-  // круглую кнопку там, где она мешает)
-  document.body.dataset.view = path.split('/')[1] || 'home';
-  renderNav(path);
+  const allItems = emptyLabel !== null ? [{ value: '', label: emptyLabel, count: null }, ...items] : items;
+  const active = allItems.find((i) => i.value === currentValue) || allItems[0];
+  if (active) valEl.textContent = active.label;
 
-  if (!match) {
-    mount(view, el('div', { class: 'empty' }, el('div', { class: 'big' }, icon('search', { size: 40, stroke: 1.4 })), 'Страница не найдена'));
+  menu.innerHTML = allItems
+    .map(
+      (opt) => `
+      <button type="button" class="dropdown-item${opt.value === currentValue ? ' selected' : ''}" data-val="${escapeHtml(opt.value)}" role="option">
+        <span>${escapeHtml(opt.label)}</span>
+        ${opt.count !== null && opt.count !== undefined ? `<span class="dropdown-item-meta">${opt.count}</span>` : ''}
+      </button>
+    `
+    )
+    .join('');
+
+  menu.onclick = (e) => {
+    const btn = e.target.closest('.dropdown-item');
+    if (!btn) return;
+    closeAllDropdowns();
+    onSelect(btn.dataset.val);
+  };
+}
+
+function setupDropdownTrigger(dropdownId) {
+  const root = $(dropdownId);
+  const trigger = root.querySelector('.dropdown-trigger');
+  const menu = root.querySelector('.dropdown-menu');
+  trigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = root.classList.contains('open');
+    closeAllDropdowns(dropdownId);
+    root.classList.toggle('open', !isOpen);
+    menu.classList.toggle('hidden', isOpen);
+    trigger.setAttribute('aria-expanded', String(!isOpen));
+  });
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function toast(msg, isError = false) {
+  const el = document.createElement('div');
+  el.className = `toast${isError ? ' error' : ''}`;
+  el.textContent = msg;
+  $('toastContainer').appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+async function api(url, options = {}) {
+  const res = await fetch(url, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Ошибка ${res.status}`);
+  return data;
+}
+
+// ─── Загрузка и рендер позиций ───────────────────────────────────────────────
+async function loadItems() {
+  const params = new URLSearchParams();
+  if (state.q) params.set('q', state.q);
+  if (state.location) params.set('location', state.location);
+  if (state.category) params.set('category', state.category);
+
+  const data = await api(`/api/items?${params.toString()}`);
+  state.items = data.items || [];
+  state.facets = data.facets || { locations: [], categories: [] };
+  renderFacets();
+  renderItems();
+}
+
+function renderFacets() {
+  renderDropdownOptions(
+    'locationDropdown',
+    state.facets.locations.map((l) => ({ value: l.name, label: l.name, count: l.count })),
+    state.location,
+    'Все',
+    (val) => {
+      state.location = val;
+      loadItems();
+    }
+  );
+
+  renderDropdownOptions(
+    'categoryDropdown',
+    state.facets.categories.map((c) => ({ value: c.name, label: c.name, count: c.count })),
+    state.category,
+    'Все',
+    (val) => {
+      state.category = val;
+      loadItems();
+    }
+  );
+
+  const hasFilters = Boolean(state.q || state.location || state.category);
+  $('resetFiltersBtn').classList.toggle('hidden', !hasFilters);
+
+  // Datalists и быстрые чипы для формы
+  $('locationsDatalist').innerHTML = state.facets.locations
+    .map((l) => `<option value="${escapeHtml(l.name)}"></option>`)
+    .join('');
+  $('categoriesDatalist').innerHTML = state.facets.categories
+    .map((c) => `<option value="${escapeHtml(c.name)}"></option>`)
+    .join('');
+
+  $('locationChips').innerHTML = state.facets.locations
+    .slice(0, 6)
+    .map((l) => `<button type="button" class="chip-btn" data-fill="itemLocation" data-val="${escapeHtml(l.name)}">${escapeHtml(l.name)}</button>`)
+    .join('');
+  $('categoryChips').innerHTML = state.facets.categories
+    .slice(0, 6)
+    .map((c) => `<button type="button" class="chip-btn" data-fill="itemCategory" data-val="${escapeHtml(c.name)}">${escapeHtml(c.name)}</button>`)
+    .join('');
+}
+
+function renderItems() {
+  $('totalCount').textContent = state.items.length;
+  const container = $('itemsContainer');
+
+  if (!state.items.length) {
+    const filtered = Boolean(state.q || state.location || state.category);
+    container.innerHTML = `
+      <div class="empty-state">
+        <h3>${filtered ? 'Ничего не найдено' : 'Склад пока пуст'}</h3>
+        <p>${filtered ? 'Попробуйте изменить запрос или сбросить фильтры.' : 'Добавьте первую позицию — вручную или по фото через ИИ.'}</p>
+        ${
+          filtered
+            ? '<button type="button" class="btn btn-secondary" id="emptyResetBtn">Сбросить фильтры</button>'
+            : '<button type="button" class="btn btn-primary" id="emptyAddBtn">+ Добавить позицию</button>'
+        }
+      </div>
+    `;
+    $('emptyResetBtn')?.addEventListener('click', resetFilters);
+    $('emptyAddBtn')?.addEventListener('click', () => openDrawer());
     return;
   }
 
+  if (state.view === 'grid') {
+    container.innerHTML = `
+      <div class="items-grid">
+        ${state.items
+          .map(
+            (item) => `
+          <div class="grid-card" data-id="${item.id}">
+            ${
+              item.photo_path
+                ? `<img class="grid-card-img" src="${escapeHtml(item.photo_path)}" alt="${escapeHtml(item.name)}" loading="lazy" />`
+                : '<div class="grid-card-placeholder">📦</div>'
+            }
+            <div class="grid-card-body">
+              <div>
+                <div class="item-title">${escapeHtml(item.name)}</div>
+                ${item.notes ? `<div class="item-sub">${escapeHtml(item.notes)}</div>` : ''}
+              </div>
+              ${item.location ? `<div><span class="pill pill-loc">${escapeHtml(item.location)}</span></div>` : ''}
+              <div class="grid-card-meta">
+                <span class="item-sub">${escapeHtml(item.category || 'Без категории')}</span>
+                <div class="qty-control" data-qty-wrap>
+                  <button type="button" class="qty-btn" data-delta="-1" data-id="${item.id}">−</button>
+                  <span class="qty-val">${item.quantity} ${escapeHtml(item.unit)}</span>
+                  <button type="button" class="qty-btn" data-delta="1" data-id="${item.id}">+</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+  } else {
+    container.innerHTML = `
+      <div class="items-table-wrap">
+        <table class="items-table">
+          <thead>
+            <tr>
+              <th style="width:56px">Фото</th>
+              <th>Позиция</th>
+              <th>Где лежит</th>
+              <th class="col-cat">Категория</th>
+              <th style="width:140px">Остаток</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${state.items
+              .map(
+                (item) => `
+              <tr data-id="${item.id}">
+                <td>
+                  ${
+                    item.photo_path
+                      ? `<img class="thumb" src="${escapeHtml(item.photo_path)}" alt="" loading="lazy" data-zoom="${escapeHtml(item.photo_path)}" />`
+                      : '<div class="thumb-empty">·</div>'
+                  }
+                </td>
+                <td>
+                  <div class="item-title">${escapeHtml(item.name)}</div>
+                  ${
+                    item.notes || item.tags
+                      ? `<div class="item-sub">${escapeHtml([item.notes, item.tags].filter(Boolean).join(' · '))}</div>`
+                      : ''
+                  }
+                </td>
+                <td>${item.location ? `<span class="pill pill-loc">${escapeHtml(item.location)}</span>` : '<span class="item-sub">—</span>'}</td>
+                <td class="col-cat">${item.category ? `<span class="pill">${escapeHtml(item.category)}</span>` : '<span class="item-sub">—</span>'}</td>
+                <td>
+                  <div class="qty-control" data-qty-wrap>
+                    <button type="button" class="qty-btn" data-delta="-1" data-id="${item.id}">−</button>
+                    <span class="qty-val">${item.quantity} ${escapeHtml(item.unit)}</span>
+                    <button type="button" class="qty-btn" data-delta="1" data-id="${item.id}">+</button>
+                  </div>
+                </td>
+              </tr>
+            `
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+}
+
+function resetFilters() {
+  state.q = '';
+  state.location = '';
+  state.category = '';
+  $('searchInput').value = '';
+  loadItems();
+}
+
+// ─── Быстрое изменение количества ────────────────────────────────────────────
+async function changeQuantity(id, delta) {
   try {
-    await store.load();
-    const node = await match.r.view({ params, args: match.m.slice(1), go });
-    mount(view, node);
-    window.scrollTo({ top: 0 });
-  } catch (e) {
-    console.error(e);
-    mount(
-      view,
-      el('div', { class: 'empty' },
-        el('div', { class: 'big' }, icon('warning', { size: 40, stroke: 1.4 })),
-        el('div', {}, 'Не удалось загрузить: ' + e.message),
-        el('button', { class: 'btn btn-sm', style: { marginTop: '12px' }, onclick: () => render() }, 'Повторить')
-      )
-    );
+    const { item } = await api(`/api/items/${id}/quantity`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delta }),
+    });
+    const idx = state.items.findIndex((x) => x.id === id);
+    if (idx !== -1) state.items[idx] = item;
+    renderItems();
+  } catch (err) {
+    toast(err.message, true);
   }
 }
 
-function renderNav(path) {
-  const active = (p) => (p === '/' ? path === '/' || path === '' : path.startsWith(p));
+// ─── Дровер создания / редактирования ────────────────────────────────────────
+function openDrawer(item = null) {
+  state.selectedFile = null;
+  state.removePhoto = false;
+  $('aiStatus').classList.add('hidden');
+  $('aiStatus').classList.remove('error');
+  $('photoInput').value = '';
 
-  mount(
-    document.getElementById('nav-desktop'),
-    ...NAV.map((n) => el('a', { href: '#' + n.path, class: active(n.path) ? 'active' : '' }, n.label))
-  );
+  if (item) {
+    $('drawerTitle').textContent = 'Редактировать позицию';
+    $('itemId').value = item.id;
+    $('itemName').value = item.name || '';
+    $('itemLocation').value = item.location || '';
+    $('itemCategory').value = item.category || '';
+    $('itemQuantity').value = item.quantity ?? 1;
+    $('itemUnit').value = item.unit || 'шт';
+    $('itemTags').value = item.tags || '';
+    $('itemNotes').value = item.notes || '';
+    $('deleteItemBtn').classList.remove('hidden');
 
-  mount(
-    document.getElementById('nav-mobile'),
-    ...NAV.map((n) =>
-      el('a', { href: '#' + n.path, class: active(n.path) ? 'active' : '' },
-        el('span', { class: 'ic' }, icon(n.icon, { size: 21, stroke: 1.6 })),
-        el('span', {}, n.label))
-    )
-  );
+    if (item.photo_path) {
+      setPhotoPreview(item.photo_path, true);
+    } else {
+      clearPhotoPreview();
+    }
+  } else {
+    $('drawerTitle').textContent = 'Новая позиция';
+    $('itemId').value = '';
+    $('itemForm').reset();
+    $('itemQuantity').value = 1;
+    $('itemUnit').value = 'шт';
+    $('deleteItemBtn').classList.add('hidden');
+    clearPhotoPreview();
+  }
+
+  $('itemDrawerBackdrop').classList.remove('hidden');
+  setTimeout(() => $('itemName').focus(), 40);
 }
 
-// ─── Поиск в шапке: подсказки по позициям и кодам мест ───────────────────────
-function buildHeaderSearch() {
-  const input = el('input', {
-    class: 'search-input',
-    type: 'search',
-    placeholder: 'Найти деталь или код места…',
-    autocomplete: 'off',
-    enterkeyhint: 'search'
-  });
-  const drop = el('div', { class: 'suggest', style: { display: 'none' } });
+function closeDrawer() {
+  $('itemDrawerBackdrop').classList.add('hidden');
+}
 
-  const hide = () => {
-    drop.style.display = 'none';
+function setPhotoPreview(src, fromServer = false) {
+  $('photoPreview').src = src;
+  $('photoPreview').classList.remove('hidden');
+  $('photoPlaceholder').classList.add('hidden');
+  $('removePhotoBtn').classList.remove('hidden');
+  $('recognizeBtn').disabled = false;
+  if (!fromServer) state.removePhoto = false;
+}
+
+function clearPhotoPreview() {
+  state.selectedFile = null;
+  $('photoPreview').src = '';
+  $('photoPreview').classList.add('hidden');
+  $('photoPlaceholder').classList.remove('hidden');
+  $('removePhotoBtn').classList.add('hidden');
+  $('recognizeBtn').disabled = true;
+}
+
+function handleChosenFile(file) {
+  if (!file || !file.type.startsWith('image/')) {
+    toast('Выберите файл изображения', true);
+    return;
+  }
+  state.selectedFile = file;
+  state.removePhoto = false;
+  const reader = new FileReader();
+  reader.onload = () => setPhotoPreview(reader.result);
+  reader.readAsDataURL(file);
+}
+
+/**
+ * Сжимает изображение до maxSide px в JPEG base64 для быстрого ИИ-распознавания.
+ */
+function compressImageForAi(srcUrl, maxSide = 1280) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => reject(new Error('Не удалось прочитать изображение'));
+    img.src = srcUrl;
+  });
+}
+
+async function recognizeCurrentPhoto() {
+  const src = $('photoPreview').src;
+  if (!src) return;
+
+  const statusEl = $('aiStatus');
+  const btn = $('recognizeBtn');
+  btn.disabled = true;
+  $('recognizeBtnText').textContent = 'Распознаю…';
+  statusEl.className = 'ai-status';
+  statusEl.textContent = 'Отправляю фото в ИИ…';
+  statusEl.classList.remove('hidden');
+
+  try {
+    const imageBase64 = await compressImageForAi(src);
+    const hint = $('itemName').value.trim();
+    const { suggestion } = await api('/api/ai/recognize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64, hint }),
+    });
+
+    if (suggestion.name) $('itemName').value = suggestion.name;
+    if (suggestion.category) $('itemCategory').value = suggestion.category;
+    if (suggestion.quantity) $('itemQuantity').value = suggestion.quantity;
+    if (suggestion.unit) $('itemUnit').value = suggestion.unit;
+    if (suggestion.tags) $('itemTags').value = suggestion.tags;
+    if (suggestion.notes) $('itemNotes').value = suggestion.notes;
+
+    statusEl.textContent = 'Готово! Проверьте поля и укажите, где лежит.';
+  } catch (err) {
+    statusEl.className = 'ai-status error';
+    statusEl.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    $('recognizeBtnText').textContent = 'Распознать ИИ';
+  }
+}
+
+async function saveItem(e) {
+  e.preventDefault();
+  const id = $('itemId').value;
+  const formData = new FormData();
+  formData.append('name', $('itemName').value.trim());
+  formData.append('location', $('itemLocation').value.trim());
+  formData.append('category', $('itemCategory').value.trim());
+  formData.append('quantity', $('itemQuantity').value || '1');
+  formData.append('unit', $('itemUnit').value.trim() || 'шт');
+  formData.append('tags', $('itemTags').value.trim());
+  formData.append('notes', $('itemNotes').value.trim());
+
+  if (state.selectedFile) {
+    formData.append('photo', state.selectedFile);
+  } else if (state.removePhoto) {
+    formData.append('remove_photo', '1');
+  }
+
+  try {
+    $('saveItemBtn').disabled = true;
+    if (id) {
+      await api(`/api/items/${id}`, { method: 'PATCH', body: formData });
+      toast('Позиция обновлена');
+    } else {
+      await api('/api/items', { method: 'POST', body: formData });
+      toast('Позиция добавлена');
+    }
+    closeDrawer();
+    await loadItems();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    $('saveItemBtn').disabled = false;
+  }
+}
+
+async function deleteCurrentItem() {
+  const id = $('itemId').value;
+  if (!id || !confirm('Удалить эту позицию?')) return;
+  try {
+    await api(`/api/items/${id}`, { method: 'DELETE' });
+    toast('Удалено');
+    closeDrawer();
+    await loadItems();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+// ─── Настройки ИИ ────────────────────────────────────────────────────────────
+const PROVIDER_OPTIONS = [
+  { value: 'opencode_go', label: 'OpenCode Go (opencode.ai/zen/go/v1)' },
+  { value: 'polza', label: 'Polza.ai (polza.ai/api/v1)' },
+  { value: 'custom', label: 'Другой (OpenAI-compatible)' },
+];
+
+function renderProviderDropdown() {
+  renderDropdownOptions('providerDropdown', PROVIDER_OPTIONS, state.provider, null, (val) => {
+    state.provider = val;
+    renderProviderDropdown();
+    onProviderChange();
+  });
+}
+
+async function openSettingsModal() {
+  try {
+    const s = await api('/api/settings');
+    state.settings = s;
+    state.provider = s.provider || 'opencode_go';
+    renderProviderDropdown();
+    $('aiBaseUrl').value = s.baseUrl || '';
+    $('aiModel').value = s.model || '';
+    $('aiApiKey').value = '';
+    $('aiKeyBadge').textContent = s.hasApiKey ? `сохранён (${s.apiKeyMasked})` : '';
+    $('clearKeyBtn').classList.toggle('hidden', !s.hasApiKey);
+    $('modelsStatus').textContent = '';
+    $('settingsModalBackdrop').classList.remove('hidden');
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+function closeSettingsModal() {
+  $('settingsModalBackdrop').classList.add('hidden');
+}
+
+function onProviderChange() {
+  const presets = state.settings?.presets || {};
+  const p = presets[state.provider];
+  if (p) {
+    if (p.baseUrl) $('aiBaseUrl').value = p.baseUrl;
+    if (p.defaultModel) $('aiModel').value = p.defaultModel;
+  }
+}
+
+async function loadAiModels() {
+  const status = $('modelsStatus');
+  status.textContent = 'Загрузка списка моделей…';
+  try {
+    const { models } = await api('/api/ai/models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        baseUrl: $('aiBaseUrl').value.trim(),
+        apiKey: $('aiApiKey').value.trim(),
+      }),
+    });
+    $('aiModelsDatalist').innerHTML = models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
+    status.textContent = models.length ? `Загружено моделей: ${models.length} (выберите из списка в поле)` : 'Список пуст';
+  } catch (err) {
+    status.textContent = err.message;
+  }
+}
+
+async function saveSettings(e) {
+  e.preventDefault();
+  try {
+    const payload = {
+      provider: state.provider,
+      baseUrl: $('aiBaseUrl').value.trim(),
+      model: $('aiModel').value.trim(),
+      apiKey: $('aiApiKey').value.trim(),
+    };
+    await api('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    toast('Настройки ИИ сохранены');
+    closeSettingsModal();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function clearApiKey() {
+  try {
+    await api('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clearApiKey: true }),
+    });
+    $('aiKeyBadge').textContent = '';
+    $('clearKeyBtn').classList.add('hidden');
+    toast('API-ключ удалён');
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+// ─── События ─────────────────────────────────────────────────────────────────
+function bindEvents() {
+  let searchTimer;
+  $('searchInput').addEventListener('input', (e) => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      state.q = e.target.value.trim();
+      loadItems();
+    }, 150);
+  });
+
+  setupDropdownTrigger('locationDropdown');
+  setupDropdownTrigger('categoryDropdown');
+  setupDropdownTrigger('providerDropdown');
+  document.addEventListener('click', () => closeAllDropdowns());
+
+  $('resetFiltersBtn').addEventListener('click', resetFilters);
+
+  const updateViewButtons = () => {
+    $('viewListBtn').classList.toggle('active', state.view === 'list');
+    $('viewGridBtn').classList.toggle('active', state.view === 'grid');
   };
+  updateViewButtons();
 
-  const runSuggest = debounce(async () => {
-    const q = input.value.trim();
-    if (q.length < 2) return hide();
-    try {
-      const loc = store.locByCode(q);
-      const items = await api.suggestItems(q);
-      const rows = [];
-      if (loc) {
-        rows.push(
-          el('div', { class: 'suggest-item', onclick: () => { hide(); input.blur(); go('/l/' + loc.id); } },
-            el('span', { class: 'code-chip' }, loc.code),
-            el('span', {}, loc.name || 'Место'))
-        );
-      }
-      for (const it of items) {
-        rows.push(
-          el('div', { class: 'suggest-item', onclick: () => { hide(); input.blur(); go('/i/' + it.id); } },
-            itemIcon(it),
-            el('div', { class: 'item-main' },
-              el('div', { class: 'item-name' }, it.name),
-              el('div', { class: 'item-meta' },
-                it.location_codes ? el('span', { class: 'code-chip muted' }, it.location_codes) : el('span', {}, 'без места'))),
-            el('div', { class: 'item-qty' }, String(it.total_qty)))
-        );
-      }
-      if (!rows.length) rows.push(el('div', { class: 'suggest-empty' }, 'Ничего не найдено'));
-      mount(drop, ...rows);
-      drop.style.display = '';
-    } catch {
-      hide();
-    }
-  }, 200);
-
-  input.addEventListener('input', runSuggest);
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      hide();
-      input.blur();
-      go('/search?q=' + encodeURIComponent(input.value.trim()));
-    }
-    if (e.key === 'Escape') hide();
+  $('viewListBtn').addEventListener('click', () => {
+    state.view = 'list';
+    localStorage.setItem('mysklad_view', 'list');
+    updateViewButtons();
+    renderItems();
   });
-  input.addEventListener('blur', () => setTimeout(hide, 180));
 
-  document.addEventListener('keydown', (e) => {
-    if (e.key === '/' && !/input|textarea|select/i.test(document.activeElement.tagName)) {
+  $('viewGridBtn').addEventListener('click', () => {
+    state.view = 'grid';
+    localStorage.setItem('mysklad_view', 'grid');
+    updateViewButtons();
+    renderItems();
+  });
+
+  // Клики по таблице / сетке
+  $('itemsContainer').addEventListener('click', (e) => {
+    const zoomImg = e.target.closest('[data-zoom]');
+    if (zoomImg) {
+      e.stopPropagation();
+      $('lightboxImg').src = zoomImg.dataset.zoom;
+      $('lightbox').classList.remove('hidden');
+      return;
+    }
+
+    const qtyBtn = e.target.closest('.qty-btn');
+    if (qtyBtn) {
+      e.stopPropagation();
+      changeQuantity(Number(qtyBtn.dataset.id), Number(qtyBtn.dataset.delta));
+      return;
+    }
+
+    const row = e.target.closest('[data-id]');
+    if (row && !e.target.closest('[data-qty-wrap]')) {
+      const item = state.items.find((x) => x.id === Number(row.dataset.id));
+      if (item) openDrawer(item);
+    }
+  });
+
+  // Дровер
+  $('addBtn').addEventListener('click', () => openDrawer());
+  $('closeDrawerBtn').addEventListener('click', closeDrawer);
+  $('cancelDrawerBtn').addEventListener('click', closeDrawer);
+  $('itemDrawerBackdrop').addEventListener('click', (e) => {
+    if (e.target === $('itemDrawerBackdrop')) closeDrawer();
+  });
+  $('itemForm').addEventListener('submit', saveItem);
+  $('deleteItemBtn').addEventListener('click', deleteCurrentItem);
+
+  // Быстрые чипы места / категории
+  $('itemForm').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-fill]');
+    if (chip) {
+      $(chip.dataset.fill).value = chip.dataset.val;
+    }
+  });
+
+  // Фото
+  $('photoDropzone').addEventListener('click', () => $('photoInput').click());
+  $('pickPhotoBtn').addEventListener('click', () => $('photoInput').click());
+  $('photoInput').addEventListener('change', (e) => {
+    if (e.target.files?.[0]) handleChosenFile(e.target.files[0]);
+  });
+  $('removePhotoBtn').addEventListener('click', () => {
+    state.removePhoto = true;
+    clearPhotoPreview();
+  });
+  $('recognizeBtn').addEventListener('click', recognizeCurrentPhoto);
+
+  // Drag & drop фото
+  const dz = $('photoDropzone');
+  dz.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dz.classList.add('dragover');
+  });
+  dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+  dz.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dz.classList.remove('dragover');
+    if (e.dataTransfer?.files?.[0]) handleChosenFile(e.dataTransfer.files[0]);
+  });
+
+  // Вставка картинки Ctrl+V, когда открыт дровер
+  document.addEventListener('paste', (e) => {
+    if ($('itemDrawerBackdrop').classList.contains('hidden')) return;
+    const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
+    if (item) {
       e.preventDefault();
-      input.focus();
+      handleChosenFile(item.getAsFile());
     }
   });
 
-  mount(document.getElementById('header-search'),
-    el('span', { class: 'search-icon' }, icon('search', { size: 16 })), input, drop);
+  // Настройки
+  $('settingsBtn').addEventListener('click', openSettingsModal);
+  $('closeSettingsBtn').addEventListener('click', closeSettingsModal);
+  $('cancelSettingsBtn').addEventListener('click', closeSettingsModal);
+  $('settingsModalBackdrop').addEventListener('click', (e) => {
+    if (e.target === $('settingsModalBackdrop')) closeSettingsModal();
+  });
+  $('loadModelsBtn').addEventListener('click', loadAiModels);
+  $('settingsForm').addEventListener('submit', saveSettings);
+  $('clearKeyBtn').addEventListener('click', clearApiKey);
+
+  // Лайтбокс
+  $('lightbox').addEventListener('click', () => $('lightbox').classList.add('hidden'));
+
+  // Горячие клавиши
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeAllDropdowns();
+      $('lightbox').classList.add('hidden');
+      closeDrawer();
+      closeSettingsModal();
+      return;
+    }
+    const tag = document.activeElement?.tagName;
+    if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+      e.preventDefault();
+      $('searchInput').focus();
+    }
+  });
 }
 
-// ─── Запуск ──────────────────────────────────────────────────────────────────
-function boot() {
-  document.documentElement.dataset.theme = store.theme;
-  mount(document.querySelector('.logo-mark'), icon('logo', { size: 16, filled: true }));
-  mount(document.getElementById('btn-scan'), icon('scan'));
-  mount(document.getElementById('fab'), icon('plus', { size: 24, stroke: 2 }));
-  buildHeaderSearch();
-
-  const quick = () => openQuickAdd({ onSaved: () => render() });
-  document.getElementById('btn-quick-add').onclick = () => go('/intake');
-  document.getElementById('fab').onclick = quick;
-  document.getElementById('btn-scan').onclick = () => openScanner();
-
-  window.addEventListener('hashchange', render);
-  render();
-
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
-  }
-}
-
-window.addEventListener('unhandledrejection', (e) => {
-  if (e.reason && e.reason.message) toast(e.reason.message, 'err');
-});
-
-boot();
+bindEvents();
+loadItems().catch((err) => toast(err.message, true));

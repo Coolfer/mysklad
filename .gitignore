@@ -6,6 +6,8 @@ data/
 *.db
 *.db-wal
 *.db-shm
+.env
+docker-compose.override.yml
 
 # временные файлы и мои тестовые скрипты
 scratch/
