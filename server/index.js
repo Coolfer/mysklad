@@ -56,29 +56,33 @@ function parseQuantity(val, fallback = 1) {
   return Number.isFinite(num) && num >= 0 ? num : fallback;
 }
 
-function generateDefaultCells(type, rows, cols) {
-  const rCount = Math.max(1, Math.min(26, Number(rows) || 1));
-  const cCount = Math.max(1, Math.min(20, Number(cols) || 1));
-  const cells = [];
+const ORGANIZER_PRESETS = [
+  { id: 'cassette_44', name: 'Кассетница 44 ящика (8×4 + 4×3)', grid_rows: [8, 8, 8, 8, 4, 4, 4] },
+  { id: 'cassette_39', name: 'Кассетница 39 ящиков (8×4 + 3 + 2 + 2)', grid_rows: [8, 8, 8, 8, 3, 2, 2] },
+  { id: 'cassette_60', name: 'Кассетница 60 ящиков (10×6)', grid_rows: [10, 10, 10, 10, 10, 10] },
+  { id: 'case_24', name: 'Кейс 24 ячейки (6×4)', grid_rows: [6, 6, 6, 6] },
+  { id: 'case_12', name: 'Кейс 12 ячеек (4×3)', grid_rows: [4, 4, 4] },
+];
 
+function generateDefaultCells(type, gridRows, naming = 'grid', rows = 4, cols = 1) {
   if (type === 'rack') {
-    for (let r = 1; r <= rCount; r++) {
-      if (cCount === 1) {
-        cells.push(`Полка ${r}`);
-      } else {
-        for (let c = 1; c <= cCount; c++) {
-          cells.push(`П${r}-${c}`);
-        }
-      }
-    }
-    return cells;
+    const rCount = Math.max(1, Math.min(26, Number(rows) || 4));
+    return Array.from({ length: rCount }, (_, i) => `Полка ${i + 1}`);
   }
 
-  // organizer: A1, A2, ..., B1, B2...
-  for (let r = 0; r < rCount; r++) {
+  const normalizedRows =
+    Array.isArray(gridRows) && gridRows.length
+      ? gridRows.map((n) => Math.max(1, Math.min(24, Number(n) || 1)))
+      : Array.from({ length: Math.max(1, Math.min(26, Number(rows) || 3)) }, () =>
+          Math.max(1, Math.min(24, Number(cols) || 4))
+        );
+
+  const cells = [];
+  let seq = 1;
+  for (let r = 0; r < normalizedRows.length; r++) {
     const rowChar = String.fromCharCode(65 + r);
-    for (let c = 1; c <= cCount; c++) {
-      cells.push(`${rowChar}${c}`);
+    for (let c = 1; c <= normalizedRows[r]; c++) {
+      cells.push(naming === 'seq' ? String(seq++) : `${rowChar}${c}`);
     }
   }
   return cells;
@@ -103,16 +107,27 @@ function getStoragesWithCounts(db) {
 
   return storages.map((s) => {
     let cells = [];
+    let gridRows = [];
     try {
       cells = JSON.parse(s.cells_json || '[]');
     } catch {
       cells = [];
+    }
+    try {
+      gridRows = JSON.parse(s.grid_rows || '[]');
+    } catch {
+      gridRows = [];
+    }
+    if (s.type === 'organizer' && !gridRows.length && s.rows && s.cols) {
+      gridRows = Array.from({ length: s.rows }, () => s.cols);
     }
     const cellCounts = countsMap.get(s.id) || {};
     const totalItems = Object.values(cellCounts).reduce((a, b) => a + b, 0);
     return {
       ...s,
       cells,
+      grid_rows: gridRows,
+      cell_naming: s.cell_naming || 'grid',
       cellCounts,
       totalItems,
     };
@@ -177,7 +192,7 @@ function createApp(options = {}) {
 
   // ─── Стеллажи и органайзеры ────────────────────────────────────────────────
   app.get('/api/storages', (_req, res) => {
-    res.json({ storages: getStoragesWithCounts(db) });
+    res.json({ storages: getStoragesWithCounts(db), presets: ORGANIZER_PRESETS });
   });
 
   app.post('/api/storages', (req, res) => {
@@ -186,22 +201,41 @@ function createApp(options = {}) {
     if (!name) return res.status(400).json({ error: 'Название обязательно' });
 
     const type = body.type === 'organizer' ? 'organizer' : 'rack';
-    const rows = Math.max(1, Math.min(26, Number(body.rows) || (type === 'rack' ? 4 : 3)));
-    const cols = Math.max(1, Math.min(20, Number(body.cols) || (type === 'rack' ? 1 : 4)));
+    const naming = body.cell_naming === 'seq' ? 'seq' : 'grid';
+    const gridRows =
+      type === 'organizer' && Array.isArray(body.grid_rows) && body.grid_rows.length
+        ? body.grid_rows.map((n) => Math.max(1, Math.min(24, Number(n) || 1)))
+        : type === 'organizer'
+          ? Array.from({ length: Math.max(1, Math.min(26, Number(body.rows) || 3)) }, () =>
+              Math.max(1, Math.min(24, Number(body.cols) || 4))
+            )
+          : [];
+
+    const rows = type === 'organizer' ? gridRows.length : Math.max(1, Math.min(26, Number(body.rows) || 4));
+    const cols = type === 'organizer' ? Math.max(...gridRows) : 1;
 
     let cells = Array.isArray(body.cells)
       ? body.cells.map((c) => String(c).trim()).filter(Boolean)
       : [];
     if (!cells.length) {
-      cells = generateDefaultCells(type, rows, cols);
+      cells = generateDefaultCells(type, gridRows, naming, rows, cols);
     }
 
     const info = db
       .prepare(
-        `INSERT INTO storages (name, type, rows, cols, cells_json, notes)
-         VALUES (?, ?, ?, ?, ?, ?)`
+        `INSERT INTO storages (name, type, rows, cols, grid_rows, cell_naming, cells_json, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(name, type, rows, cols, JSON.stringify(cells), String(body.notes || '').trim());
+      .run(
+        name,
+        type,
+        rows,
+        cols,
+        JSON.stringify(gridRows),
+        naming,
+        JSON.stringify(cells),
+        String(body.notes || '').trim()
+      );
 
     const created = getStoragesWithCounts(db).find((s) => s.id === Number(info.lastInsertRowid));
     res.status(201).json({ storage: created });
@@ -216,22 +250,41 @@ function createApp(options = {}) {
     const name = body.name !== undefined ? String(body.name).trim() : existing.name;
     if (!name) return res.status(400).json({ error: 'Название не может быть пустым' });
 
-    const rows = body.rows !== undefined ? Math.max(1, Math.min(26, Number(body.rows) || 1)) : existing.rows;
-    const cols = body.cols !== undefined ? Math.max(1, Math.min(20, Number(body.cols) || 1)) : existing.cols;
-    const cellsJson = Array.isArray(body.cells)
-      ? JSON.stringify(body.cells.map((c) => String(c).trim()).filter(Boolean))
-      : existing.cells_json;
+    const type = existing.type;
+    const naming = body.cell_naming === 'seq' ? 'seq' : body.cell_naming === 'grid' ? 'grid' : existing.cell_naming || 'grid';
+
+    let gridRows = [];
+    try {
+      gridRows = JSON.parse(existing.grid_rows || '[]');
+    } catch {
+      gridRows = [];
+    }
+    const gridChanged = Array.isArray(body.grid_rows) && body.grid_rows.length > 0;
+    if (gridChanged) {
+      gridRows = body.grid_rows.map((n) => Math.max(1, Math.min(24, Number(n) || 1)));
+    }
+
+    const rows =
+      type === 'organizer' && gridRows.length
+        ? gridRows.length
+        : body.rows !== undefined
+          ? Math.max(1, Math.min(26, Number(body.rows) || 1))
+          : existing.rows;
+    const cols = type === 'organizer' && gridRows.length ? Math.max(...gridRows) : existing.cols;
+
+    let cellsJson = existing.cells_json;
+    if (Array.isArray(body.cells)) {
+      cellsJson = JSON.stringify(body.cells.map((c) => String(c).trim()).filter(Boolean));
+    } else if (gridChanged || body.cell_naming !== undefined || (type === 'rack' && body.rows !== undefined)) {
+      cellsJson = JSON.stringify(generateDefaultCells(type, gridRows, naming, rows, cols));
+    }
+
     const notes = body.notes !== undefined ? String(body.notes).trim() : existing.notes;
 
     const tx = db.transaction(() => {
-      db.prepare('UPDATE storages SET name = ?, rows = ?, cols = ?, cells_json = ?, notes = ? WHERE id = ?').run(
-        name,
-        rows,
-        cols,
-        cellsJson,
-        notes,
-        id
-      );
+      db.prepare(
+        'UPDATE storages SET name = ?, rows = ?, cols = ?, grid_rows = ?, cell_naming = ?, cells_json = ?, notes = ? WHERE id = ?'
+      ).run(name, rows, cols, JSON.stringify(gridRows), naming, cellsJson, notes, id);
 
       if (name !== existing.name) {
         const linked = db.prepare('SELECT id, cell_label FROM items WHERE storage_id = ?').all(id);

@@ -25,8 +25,11 @@ const state = {
   activeCell: null, // { storageId, cellLabel }
   // Пакетный ИИ-режим
   batchItems: [],
-  // Тип в модалке создания стеллажа
+  // Модалка стеллажа / органайзера
   storageType: 'rack',
+  storagePresets: [],
+  orgGridRows: [8, 8, 8, 8, 4, 4, 4],
+  cellNaming: 'grid',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -318,6 +321,7 @@ async function changeQuantity(id, delta) {
 async function loadStorages() {
   const data = await api('/api/storages');
   state.storages = data.storages || [];
+  state.storagePresets = data.presets || [];
   renderStorages();
   if (state.activeCell) {
     const stillExists = state.storages.find((s) => s.id === state.activeCell.storageId);
@@ -349,31 +353,46 @@ function renderStorages() {
       ${state.storages
         .map((st) => {
           const isOrg = st.type === 'organizer';
-          const cellsHtml = st.cells
-            .map((cell) => {
-              const cnt = st.cellCounts?.[cell] || 0;
-              const isActive = state.activeCell && state.activeCell.storageId === st.id && state.activeCell.cellLabel === cell;
-              return `
-                <button type="button" class="cell-btn${isActive ? ' active' : ''}" data-storage-id="${st.id}" data-cell="${escapeHtml(cell)}">
-                  <span>${escapeHtml(cell)}</span>
-                  ${cnt > 0 ? `<span class="cell-count">${cnt}</span>` : ''}
-                </button>
-              `;
-            })
-            .join('');
+          const renderCellBtn = (cell) => {
+            const cnt = st.cellCounts?.[cell] || 0;
+            const isActive = state.activeCell && state.activeCell.storageId === st.id && state.activeCell.cellLabel === cell;
+            return `
+              <button type="button" class="cell-btn${isActive ? ' active' : ''}" data-storage-id="${st.id}" data-cell="${escapeHtml(cell)}">
+                <span>${escapeHtml(cell)}</span>
+                ${cnt > 0 ? `<span class="cell-count">${cnt}</span>` : ''}
+              </button>
+            `;
+          };
+
+          let bodyHtml = '';
+          if (isOrg && Array.isArray(st.grid_rows) && st.grid_rows.length) {
+            let offset = 0;
+            const rowsHtml = st.grid_rows
+              .map((rowLen) => {
+                const slice = st.cells.slice(offset, offset + rowLen);
+                offset += rowLen;
+                return `<div class="org-row-line" style="grid-template-columns: repeat(${Math.max(1, slice.length)}, minmax(0, 1fr))">${slice.map(renderCellBtn).join('')}</div>`;
+              })
+              .join('');
+            bodyHtml = `<div class="org-rows-wrap">${rowsHtml}</div>`;
+          } else {
+            bodyHtml = `<div class="rack-shelves">${st.cells.map(renderCellBtn).join('')}</div>`;
+          }
+
+          const metaText = isOrg
+            ? `Органайзер · ${st.cells.length} яч.`
+            : `Стеллаж · ${st.cells.length} пол.`;
 
           return `
             <div class="storage-card">
               <div class="storage-card-head">
                 <div>
                   <div class="storage-name">${escapeHtml(st.name)}</div>
-                  <div class="storage-meta">${isOrg ? `Органайзер ${st.rows}×${st.cols}` : `Стеллаж · ${st.cells.length} пол.`}${st.notes ? ` · ${escapeHtml(st.notes)}` : ''}</div>
+                  <div class="storage-meta">${metaText}${st.notes ? ` · ${escapeHtml(st.notes)}` : ''}</div>
                 </div>
                 <button type="button" class="btn-link" data-edit-storage="${st.id}">Изм.</button>
               </div>
-              <div class="${isOrg ? 'org-grid' : 'rack-shelves'}" ${isOrg ? `style="grid-template-columns: repeat(${Math.max(1, st.cols)}, minmax(0, 1fr))"` : ''}>
-                ${cellsHtml}
-              </div>
+              ${bodyHtml}
             </div>
           `;
         })
@@ -440,16 +459,59 @@ async function showCellContents(storageId, cellLabel) {
 }
 
 // Модалка стеллажа / органайзера
+function renderOrgBuilder() {
+  const total = state.orgGridRows.reduce((a, b) => a + b, 0);
+  $('orgTotalCellsHint').textContent = `Всего ячеек: ${total}`;
+
+  $('orgRowsList').innerHTML = state.orgGridRows
+    .map((count, i) => {
+      const letter = String.fromCharCode(65 + i);
+      const minis = Array.from({ length: count }, () => '<span class="org-mini-cell"></span>').join('');
+      return `
+        <div class="org-row-item" data-ridx="${i}">
+          <span class="org-row-letter">${letter}</span>
+          <button type="button" class="qty-btn" data-org-act="dec">−</button>
+          <span class="org-row-count">${count} шт</span>
+          <button type="button" class="qty-btn" data-org-act="inc">+</button>
+          <div class="org-mini-cells">${minis}</div>
+          ${state.orgGridRows.length > 1 ? '<button type="button" class="btn-link" data-org-act="del" title="Удалить ряд">×</button>' : ''}
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function setCellNamingUI(naming) {
+  state.cellNaming = naming === 'seq' ? 'seq' : 'grid';
+  $('cellNamingControl').querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.naming === state.cellNaming);
+  });
+}
+
+function renderPresetDropdown() {
+  const opts = state.storagePresets.map((p) => ({ value: p.id, label: p.name }));
+  renderDropdownOptions('storagePresetDropdown', opts, '', '— выбрать шаблон —', (val) => {
+    const p = state.storagePresets.find((x) => x.id === val);
+    if (!p) return;
+    state.orgGridRows = [...p.grid_rows];
+    if (!$('storageName').value.trim()) $('storageName').value = p.name.split('(')[0].trim();
+    renderOrgBuilder();
+  });
+}
+
 function setStorageTypeUI(type) {
   state.storageType = type;
   $('storageTypeControl').querySelectorAll('.seg-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.type === type);
   });
   const isOrg = type === 'organizer';
-  $('storageRowsLabel').textContent = isOrg ? 'Строк' : 'Полок';
-  $('storageColsWrap').classList.toggle('hidden', !isOrg);
-  if (!isOrg) $('storageCols').value = 1;
-  else if (Number($('storageCols').value) <= 1) $('storageCols').value = 4;
+  $('rackDimsRow').classList.toggle('hidden', isOrg);
+  $('organizerBuilderWrap').classList.toggle('hidden', !isOrg);
+  if (isOrg) {
+    renderPresetDropdown();
+    renderOrgBuilder();
+    setCellNamingUI(state.cellNaming);
+  }
 }
 
 function openStorageModal(storage = null) {
@@ -458,9 +520,13 @@ function openStorageModal(storage = null) {
     $('storageEditId').value = storage.id;
     $('storageName').value = storage.name;
     $('storageRows').value = storage.rows || 4;
-    $('storageCols').value = storage.cols || 1;
     $('storageNotes').value = storage.notes || '';
-    $('storageDimsRow').classList.add('hidden');
+    state.orgGridRows =
+      Array.isArray(storage.grid_rows) && storage.grid_rows.length
+        ? [...storage.grid_rows]
+        : [8, 8, 8, 8, 4, 4, 4];
+    state.cellNaming = storage.cell_naming || 'grid';
+    $('storageTypeControl').classList.add('hidden');
     $('deleteStorageBtn').classList.remove('hidden');
     setStorageTypeUI(storage.type || 'rack');
   } else {
@@ -468,8 +534,9 @@ function openStorageModal(storage = null) {
     $('storageEditId').value = '';
     $('storageForm').reset();
     $('storageRows').value = 4;
-    $('storageCols').value = 1;
-    $('storageDimsRow').classList.remove('hidden');
+    state.orgGridRows = [8, 8, 8, 8, 4, 4, 4];
+    state.cellNaming = 'grid';
+    $('storageTypeControl').classList.remove('hidden');
     $('deleteStorageBtn').classList.add('hidden');
     setStorageTypeUI('rack');
   }
@@ -484,11 +551,13 @@ function closeStorageModal() {
 async function saveStorage(e) {
   e.preventDefault();
   const id = $('storageEditId').value;
+  const isOrg = state.storageType === 'organizer';
   const payload = {
     name: $('storageName').value.trim(),
     type: state.storageType,
-    rows: Number($('storageRows').value) || 4,
-    cols: state.storageType === 'organizer' ? Number($('storageCols').value) || 4 : 1,
+    rows: isOrg ? state.orgGridRows.length : Number($('storageRows').value) || 4,
+    grid_rows: isOrg ? state.orgGridRows : undefined,
+    cell_naming: isOrg ? state.cellNaming : 'grid',
     notes: $('storageNotes').value.trim(),
   };
 
@@ -497,7 +566,7 @@ async function saveStorage(e) {
       await api(`/api/storages/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: payload.name, notes: payload.notes }),
+        body: JSON.stringify(payload),
       });
       toast('Сохранено');
     } else {
@@ -965,6 +1034,7 @@ function bindEvents() {
   setupDropdownTrigger('categoryDropdown');
   setupDropdownTrigger('providerDropdown');
   setupDropdownTrigger('itemStorageDropdown');
+  setupDropdownTrigger('storagePresetDropdown');
   document.addEventListener('click', () => closeAllDropdowns());
 
   $('resetFiltersBtn').addEventListener('click', resetFilters);
@@ -1032,6 +1102,26 @@ function bindEvents() {
   $('storageTypeControl').addEventListener('click', (e) => {
     const btn = e.target.closest('.seg-btn');
     if (btn) setStorageTypeUI(btn.dataset.type);
+  });
+  $('cellNamingControl').addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (btn) setCellNamingUI(btn.dataset.naming);
+  });
+  $('addOrgRowBtn').addEventListener('click', () => {
+    if (state.orgGridRows.length >= 26) return;
+    state.orgGridRows.push(4);
+    renderOrgBuilder();
+  });
+  $('orgRowsList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-org-act]');
+    const row = e.target.closest('[data-ridx]');
+    if (!btn || !row) return;
+    const idx = Number(row.dataset.ridx);
+    const act = btn.dataset.orgAct;
+    if (act === 'dec') state.orgGridRows[idx] = Math.max(1, state.orgGridRows[idx] - 1);
+    else if (act === 'inc') state.orgGridRows[idx] = Math.min(24, state.orgGridRows[idx] + 1);
+    else if (act === 'del' && state.orgGridRows.length > 1) state.orgGridRows.splice(idx, 1);
+    renderOrgBuilder();
   });
   $('closeStorageModalBtn').addEventListener('click', closeStorageModal);
   $('cancelStorageBtn').addEventListener('click', closeStorageModal);

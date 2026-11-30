@@ -55,16 +55,17 @@ test('MySklad v3 API CRUD, storages, batch AI recognize, and settings', async (t
   const health = await fetch(`${srv.baseUrl}/api/health`).then((r) => r.json());
   assert.equal(health.ok, true);
 
-  // 2. Create organizer storage (2x3)
+  // 2. Create organizer storage with variable row widths [4, 2]
   const storageRes = await fetch(`${srv.baseUrl}/api/storages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: 'Органайзер SMD', type: 'organizer', rows: 2, cols: 3 }),
+    body: JSON.stringify({ name: 'Органайзер SMD', type: 'organizer', grid_rows: [4, 2], cell_naming: 'grid' }),
   });
   assert.equal(storageRes.status, 201);
   const { storage } = await storageRes.json();
   assert.equal(storage.cells.length, 6);
-  assert.equal(storage.cells[0], 'A1');
+  assert.deepEqual(storage.grid_rows, [4, 2]);
+  assert.deepEqual(storage.cells, ['A1', 'A2', 'A3', 'A4', 'B1', 'B2']);
 
   // 3. Create item linked to storage cell
   const createdRes = await fetch(`${srv.baseUrl}/api/items`, {

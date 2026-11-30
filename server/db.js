@@ -24,6 +24,8 @@ function initDb(dataDir) {
       type TEXT NOT NULL DEFAULT 'rack',
       rows INTEGER NOT NULL DEFAULT 4,
       cols INTEGER NOT NULL DEFAULT 1,
+      grid_rows TEXT NOT NULL DEFAULT '[]',
+      cell_naming TEXT NOT NULL DEFAULT 'grid',
       cells_json TEXT NOT NULL DEFAULT '[]',
       notes TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -64,6 +66,14 @@ function initDb(dataDir) {
     db.exec("ALTER TABLE items ADD COLUMN cell_label TEXT NOT NULL DEFAULT ''");
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_items_storage ON items(storage_id, cell_label)');
+
+  const stCols = db.prepare('PRAGMA table_info(storages)').all().map((c) => c.name);
+  if (!stCols.includes('grid_rows')) {
+    db.exec("ALTER TABLE storages ADD COLUMN grid_rows TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!stCols.includes('cell_naming')) {
+    db.exec("ALTER TABLE storages ADD COLUMN cell_naming TEXT NOT NULL DEFAULT 'grid'");
+  }
 
   return { db, uploadsDir };
 }

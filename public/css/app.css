@@ -1305,3 +1305,90 @@ body {
   font-size: 12px;
   color: var(--text-secondary);
 }
+
+/* ─── Organizer Row Builder & Multi-Row Grid ──────────────────────────────── */
+.modal {
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.org-rows-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.org-row-line {
+  display: grid;
+  gap: 5px;
+}
+
+.org-row-line .cell-btn {
+  flex-direction: column;
+  justify-content: center;
+  padding: 6px 4px;
+  min-height: 44px;
+}
+
+.org-builder-box {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fafafa;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.org-rows-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.org-row-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.org-row-letter {
+  width: 20px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.org-row-count {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.org-mini-cells {
+  flex: 1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.org-mini-cell {
+  width: 11px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+
+.org-builder-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}

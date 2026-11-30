@@ -296,14 +296,42 @@
           <input id="storageName" type="text" required placeholder="Например: Стеллаж в гараже или Органайзер SMD" />
         </div>
 
-        <div class="field-row" id="storageDimsRow">
+        <div class="field-row" id="rackDimsRow">
           <div class="field flex-1">
-            <label for="storageRows" id="storageRowsLabel">Полок</label>
+            <label for="storageRows">Количество полок</label>
             <input id="storageRows" type="number" min="1" max="20" value="4" />
           </div>
-          <div class="field flex-1" id="storageColsWrap">
-            <label for="storageCols">Столбцов</label>
-            <input id="storageCols" type="number" min="1" max="16" value="1" />
+        </div>
+
+        <div id="organizerBuilderWrap" class="hidden">
+          <div class="field">
+            <label>Готовый шаблон</label>
+            <div class="dropdown dropdown-full" id="storagePresetDropdown">
+              <button type="button" class="dropdown-trigger" aria-haspopup="listbox" aria-expanded="false">
+                <span class="dropdown-value">— выбрать шаблон —</span>
+                <svg class="dropdown-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <div class="dropdown-menu hidden" role="listbox"></div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Ряды ячеек — сверху вниз</label>
+            <div class="org-builder-box">
+              <div id="orgRowsList" class="org-rows-list"></div>
+              <div class="org-builder-foot">
+                <button type="button" class="btn btn-secondary btn-sm" id="addOrgRowBtn">+ Ряд</button>
+                <span class="field-hint" id="orgTotalCellsHint">Всего ячеек: 0</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Нумерация ячеек</label>
+            <div class="seg-control" id="cellNamingControl">
+              <button type="button" class="seg-btn active" data-naming="grid">A1, A2, B1…</button>
+              <button type="button" class="seg-btn" data-naming="seq">1, 2, 3…</button>
+            </div>
           </div>
         </div>
 
