@@ -189,14 +189,19 @@ async function recognizeItemFromImage(
     ],
   };
 
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${config.apiKey}`,
+  };
+  if (config.baseUrl.includes('opencode.ai')) {
+    headers['x-opencode-session'] = 'mysklad-session';
+  }
+
   const res = await fetch(`${config.baseUrl}/chat/completions`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey}`,
-    },
+    headers,
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(45000),
+    signal: AbortSignal.timeout(90000),
   });
 
   if (!res.ok) {

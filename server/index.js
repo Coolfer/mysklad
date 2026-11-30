@@ -614,6 +614,7 @@ function createApp(options = {}) {
       const items = Array.isArray(rawResult) ? rawResult : [rawResult];
       res.json({ items, suggestion: items[0] });
     } catch (err) {
+      console.error('[AI recognize error]', err?.message || err);
       res.status(400).json({ error: err.message || 'Ошибка распознавания' });
     }
   });
