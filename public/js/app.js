@@ -25,6 +25,8 @@ const state = {
   activeCell: null, // { storageId, cellLabel }
   // Пакетный ИИ-режим
   batchItems: [],
+  batchStorageId: '',
+  batchCellLabel: '',
   // Модалка стеллажа / органайзера
   storageType: 'rack',
   storagePresets: [],
@@ -634,7 +636,48 @@ function showSingleFormMode() {
   $('aiBatchPanel').classList.add('hidden');
 }
 
+function renderBatchStorageControls() {
+  const options = state.storages.map((s) => ({
+    value: String(s.id),
+    label: `${s.name} (${s.type === 'organizer' ? 'органайзер' : 'стеллаж'})`,
+    count: s.totalItems || null,
+  }));
+
+  renderDropdownOptions('batchStorageDropdown', options, state.batchStorageId, 'Вручную (текстом)', (val) => {
+    state.batchStorageId = val;
+    const st = state.storages.find((s) => String(s.id) === String(val));
+    state.batchCellLabel = st?.cells?.[0] || '';
+    if (st) {
+      state.batchItems.forEach((it) => {
+        it.storage_id = st.id;
+        it.cell_label = state.batchCellLabel;
+        it.location = state.batchCellLabel ? `${st.name} · ${state.batchCellLabel}` : st.name;
+      });
+      renderBatchList();
+    }
+    renderBatchStorageControls();
+  });
+
+  const st = state.storages.find((s) => String(s.id) === String(state.batchStorageId));
+  if (st) {
+    $('batchManualLocationWrap').classList.add('hidden');
+    $('batchCellPickerWrap').classList.remove('hidden');
+    $('batchCellPicker').innerHTML = st.cells
+      .map(
+        (c) =>
+          `<button type="button" class="cell-pick-btn${c === state.batchCellLabel ? ' active' : ''}" data-batch-cell="${escapeHtml(c)}">${escapeHtml(c)}</button>`
+      )
+      .join('');
+  } else {
+    $('batchManualLocationWrap').classList.remove('hidden');
+    $('batchCellPickerWrap').classList.add('hidden');
+  }
+}
+
 function showBatchMode(items) {
+  state.batchStorageId = state.formStorageId || '';
+  state.batchCellLabel = state.formCellLabel || '';
+
   state.batchItems = items.map((it) => ({
     checked: true,
     name: it.name || '',
@@ -643,18 +686,19 @@ function showBatchMode(items) {
     unit: it.unit || 'шт',
     tags: it.tags || '',
     notes: it.notes || '',
-    location: state.formStorageId
+    location: state.batchStorageId
       ? (() => {
-          const st = state.storages.find((s) => String(s.id) === String(state.formStorageId));
-          return st ? (state.formCellLabel ? `${st.name} · ${state.formCellLabel}` : st.name) : '';
+          const st = state.storages.find((s) => String(s.id) === String(state.batchStorageId));
+          return st ? (state.batchCellLabel ? `${st.name} · ${state.batchCellLabel}` : st.name) : '';
         })()
       : $('itemLocation').value.trim(),
-    storage_id: state.formStorageId || null,
-    cell_label: state.formCellLabel || '',
+    storage_id: state.batchStorageId || null,
+    cell_label: state.batchCellLabel || '',
   }));
 
   $('itemForm').classList.add('hidden');
   $('aiBatchPanel').classList.remove('hidden');
+  renderBatchStorageControls();
   renderBatchList();
 }
 
@@ -772,7 +816,7 @@ function handleChosenFile(file) {
   reader.readAsDataURL(file);
 }
 
-function compressImageForAi(srcUrl, maxSide = 1280) {
+function compressImageForAi(srcUrl, maxSide = 1600) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -785,7 +829,7 @@ function compressImageForAi(srcUrl, maxSide = 1280) {
       canvas.height = h;
       const ctx = canvas.getContext('2d');
       ctx.drawImage(img, 0, 0, w, h);
-      resolve(canvas.toDataURL('image/jpeg', 0.85));
+      resolve(canvas.toDataURL('image/jpeg', 0.9));
     };
     img.onerror = () => reject(new Error('Не удалось прочитать изображение'));
     img.src = srcUrl;
@@ -1034,6 +1078,7 @@ function bindEvents() {
   setupDropdownTrigger('categoryDropdown');
   setupDropdownTrigger('providerDropdown');
   setupDropdownTrigger('itemStorageDropdown');
+  setupDropdownTrigger('batchStorageDropdown');
   setupDropdownTrigger('storagePresetDropdown');
   document.addEventListener('click', () => closeAllDropdowns());
 
@@ -1166,6 +1211,22 @@ function bindEvents() {
   $('batchBackBtn').addEventListener('click', showSingleFormMode);
   $('cancelBatchBtn').addEventListener('click', closeDrawer);
   $('saveBatchBtn').addEventListener('click', saveBatchItems);
+  $('batchCellPicker').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-batch-cell]');
+    if (!btn) return;
+    const cell = btn.dataset.batchCell;
+    state.batchCellLabel = cell;
+    const st = state.storages.find((s) => String(s.id) === String(state.batchStorageId));
+    if (st) {
+      state.batchItems.forEach((it) => {
+        it.storage_id = st.id;
+        it.cell_label = cell;
+        it.location = `${st.name} · ${cell}`;
+      });
+      renderBatchList();
+    }
+    renderBatchStorageControls();
+  });
   $('applyGlobalLocBtn').addEventListener('click', () => {
     const loc = $('batchGlobalLocation').value.trim();
     state.batchItems.forEach((it) => {

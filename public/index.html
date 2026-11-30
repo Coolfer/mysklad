@@ -248,9 +248,22 @@
             </label>
 
             <div class="field">
-              <label>Общее место для всех (опционально)</label>
-              <div class="input-with-btn">
-                <input id="batchGlobalLocation" type="text" list="locationsDatalist" placeholder="Например: Органайзер М3 · A1" />
+              <label>Общее место для карточек</label>
+              <div class="dropdown dropdown-full" id="batchStorageDropdown">
+                <button type="button" class="dropdown-trigger" aria-haspopup="listbox" aria-expanded="false">
+                  <span class="dropdown-value">Вручную (текстом)</span>
+                  <svg class="dropdown-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <div class="dropdown-menu hidden" role="listbox"></div>
+              </div>
+
+              <div id="batchCellPickerWrap" class="cell-picker-wrap hidden">
+                <div class="cell-picker-label">Нажмите ячейку, чтобы применить ко всем карточкам:</div>
+                <div id="batchCellPicker" class="cell-picker"></div>
+              </div>
+
+              <div id="batchManualLocationWrap" class="input-with-btn" style="margin-top:6px">
+                <input id="batchGlobalLocation" type="text" list="locationsDatalist" placeholder="Например: Стеллаж А · Полка 2" />
                 <button type="button" class="btn btn-secondary btn-sm" id="applyGlobalLocBtn">Ко всем</button>
               </div>
             </div>

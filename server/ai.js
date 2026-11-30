@@ -175,6 +175,8 @@ async function recognizeItemFromImage(
   const body = {
     model: config.model,
     temperature: 0.2,
+    reasoning_effort: 'low',
+    max_tokens: 1600,
     messages: [
       {
         role: 'user',
