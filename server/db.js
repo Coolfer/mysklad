@@ -18,11 +18,24 @@ function initDb(dataDir) {
   db.pragma('foreign_keys = ON');
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS storages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'rack',
+      rows INTEGER NOT NULL DEFAULT 4,
+      cols INTEGER NOT NULL DEFAULT 1,
+      cells_json TEXT NOT NULL DEFAULT '[]',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
       category TEXT NOT NULL DEFAULT '',
       location TEXT NOT NULL DEFAULT '',
+      storage_id INTEGER REFERENCES storages(id) ON DELETE SET NULL,
+      cell_label TEXT NOT NULL DEFAULT '',
       quantity REAL NOT NULL DEFAULT 1,
       unit TEXT NOT NULL DEFAULT 'шт',
       tags TEXT NOT NULL DEFAULT '',
@@ -41,6 +54,16 @@ function initDb(dataDir) {
       value TEXT NOT NULL DEFAULT ''
     );
   `);
+
+  // Безопасная миграция для существующих БД v3.0
+  const cols = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
+  if (!cols.includes('storage_id')) {
+    db.exec('ALTER TABLE items ADD COLUMN storage_id INTEGER REFERENCES storages(id) ON DELETE SET NULL');
+  }
+  if (!cols.includes('cell_label')) {
+    db.exec("ALTER TABLE items ADD COLUMN cell_label TEXT NOT NULL DEFAULT ''");
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_items_storage ON items(storage_id, cell_label)');
 
   return { db, uploadsDir };
 }

@@ -18,7 +18,12 @@
           <span class="brand-count" id="totalCount">0</span>
         </div>
 
-        <div class="search-wrap">
+        <nav class="nav-tabs" aria-label="Разделы">
+          <button type="button" class="nav-tab active" data-tab="items" id="tabItemsBtn">Склад</button>
+          <button type="button" class="nav-tab" data-tab="places" id="tabPlacesBtn">Места</button>
+        </nav>
+
+        <div class="search-wrap" id="searchWrap">
           <svg class="search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
             <circle cx="9" cy="9" r="6" />
             <path d="M13.5 13.5L17 17" stroke-linecap="round" />
@@ -34,7 +39,7 @@
         </div>
 
         <div class="topbar-actions">
-          <div class="view-switch" role="group" aria-label="Режим отображения">
+          <div class="view-switch" id="viewSwitch" role="group" aria-label="Режим отображения">
             <button type="button" class="icon-btn active" id="viewListBtn" title="Список">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
                 <path d="M4 6h12M4 10h12M4 14h12" stroke-linecap="round" />
@@ -66,7 +71,7 @@
         </div>
       </div>
 
-      <!-- Фильтры -->
+      <!-- Фильтры вкладки Склад -->
       <div class="filters-bar" id="filtersBar">
         <div class="dropdown" id="locationDropdown">
           <button type="button" class="dropdown-trigger" aria-haspopup="listbox" aria-expanded="false">
@@ -92,11 +97,31 @@
 
     <!-- Основной контент -->
     <main class="main">
-      <div id="itemsContainer"></div>
+      <section id="itemsView">
+        <div id="itemsContainer"></div>
+      </section>
+
+      <section id="placesView" class="hidden">
+        <div class="places-toolbar">
+          <div>
+            <h1 class="section-title">Стеллажи и органайзеры</h1>
+            <p class="section-sub">Нажмите на полку или ячейку, чтобы посмотреть содержимое или добавить позицию.</p>
+          </div>
+          <button type="button" class="btn btn-primary" id="addStorageBtn">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M10 4.5v11M4.5 10h11" stroke-linecap="round" />
+            </svg>
+            <span>Стеллаж / органайзер</span>
+          </button>
+        </div>
+
+        <div id="storagesContainer"></div>
+        <div id="cellDetailPanel" class="cell-detail hidden"></div>
+      </section>
     </main>
   </div>
 
-  <!-- Слайд-овер: Создание / Редактирование позиции -->
+  <!-- Слайд-овер: Создание / Редактирование позиции (+ пакетное ИИ-распознавание) -->
   <div class="drawer-backdrop hidden" id="itemDrawerBackdrop">
     <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
       <div class="drawer-header">
@@ -108,9 +133,7 @@
         </button>
       </div>
 
-      <form id="itemForm" class="drawer-body">
-        <input type="hidden" id="itemId" />
-
+      <div class="drawer-body">
         <!-- Фото + ИИ -->
         <div class="photo-section">
           <div class="photo-dropzone" id="photoDropzone" tabindex="0">
@@ -129,7 +152,7 @@
           <div class="photo-controls">
             <button type="button" class="btn btn-secondary btn-sm" id="pickPhotoBtn">Выбрать фото</button>
             <button type="button" class="btn btn-ai btn-sm" id="recognizeBtn" disabled>
-              <span class="ai-spark" aria-hidden="true">✦</span>
+              <span aria-hidden="true">✦</span>
               <span id="recognizeBtnText">Распознать ИИ</span>
             </button>
             <button type="button" class="btn-link btn-danger-text hidden" id="removePhotoBtn">Удалить фото</button>
@@ -137,63 +160,166 @@
           <div id="aiStatus" class="ai-status hidden"></div>
         </div>
 
+        <!-- Обычная форма одной позиции -->
+        <form id="itemForm" class="form-stack">
+          <input type="hidden" id="itemId" />
+
+          <div class="field">
+            <label for="itemName">Название <span class="req">*</span></label>
+            <input id="itemName" type="text" required placeholder="Например: Винт М3×12 потайной" />
+          </div>
+
+          <!-- Привязка к стеллажу / органайзеру или вручную -->
+          <div class="field">
+            <label>Место хранения</label>
+            <div class="dropdown dropdown-full" id="itemStorageDropdown">
+              <button type="button" class="dropdown-trigger" aria-haspopup="listbox" aria-expanded="false">
+                <span class="dropdown-value">Вручную (текстом)</span>
+                <svg class="dropdown-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <div class="dropdown-menu hidden" role="listbox"></div>
+            </div>
+
+            <div id="itemCellPickerWrap" class="cell-picker-wrap hidden">
+              <div class="cell-picker-label">Выберите полку / ячейку:</div>
+              <div id="itemCellPicker" class="cell-picker"></div>
+            </div>
+
+            <div id="itemManualLocationWrap">
+              <input id="itemLocation" type="text" list="locationsDatalist" placeholder="Стеллаж А · Ящик 3" />
+              <datalist id="locationsDatalist"></datalist>
+              <div class="quick-chips" id="locationChips"></div>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field flex-2">
+              <label for="itemCategory">Категория</label>
+              <input id="itemCategory" type="text" list="categoriesDatalist" placeholder="Крепёж" />
+              <datalist id="categoriesDatalist"></datalist>
+              <div class="quick-chips" id="categoryChips"></div>
+            </div>
+            <div class="field flex-1">
+              <label for="itemQuantity">Кол-во</label>
+              <input id="itemQuantity" type="number" min="0" step="any" value="1" />
+            </div>
+            <div class="field flex-1">
+              <label for="itemUnit">Ед.</label>
+              <input id="itemUnit" type="text" list="unitsDatalist" value="шт" placeholder="шт" />
+              <datalist id="unitsDatalist">
+                <option value="шт" />
+                <option value="м" />
+                <option value="уп" />
+                <option value="г" />
+                <option value="л" />
+              </datalist>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="itemTags">Теги</label>
+            <input id="itemTags" type="text" placeholder="М3, нержавейка, потай (через запятую)" />
+          </div>
+
+          <div class="field">
+            <label for="itemNotes">Заметки / характеристики</label>
+            <textarea id="itemNotes" rows="2" placeholder="Номинал, размер, ссылка, совместимость…"></textarea>
+          </div>
+
+          <div class="drawer-footer">
+            <button type="button" class="btn btn-danger-outline hidden" id="deleteItemBtn">Удалить</button>
+            <div class="spacer"></div>
+            <button type="button" class="btn btn-secondary" id="cancelDrawerBtn">Отмена</button>
+            <button type="submit" class="btn btn-primary" id="saveItemBtn">Сохранить</button>
+          </div>
+        </form>
+
+        <!-- Пакетный режим (когда ИИ распознал несколько позиций на одном фото) -->
+        <div id="aiBatchPanel" class="batch-panel hidden">
+          <div class="batch-head">
+            <strong id="batchTitle">Найдено позиций: 0</strong>
+            <button type="button" class="btn-link" id="batchBackBtn">Заполнить одну вручную</button>
+          </div>
+
+          <div class="batch-global">
+            <label class="checkbox-row">
+              <input type="checkbox" id="batchAttachPhoto" checked />
+              <span>Прикреплять это фото к созданным карточкам</span>
+            </label>
+
+            <div class="field">
+              <label>Общее место для всех (опционально)</label>
+              <div class="input-with-btn">
+                <input id="batchGlobalLocation" type="text" list="locationsDatalist" placeholder="Например: Органайзер М3 · A1" />
+                <button type="button" class="btn btn-secondary btn-sm" id="applyGlobalLocBtn">Ко всем</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="batchCardsList" class="batch-list"></div>
+
+          <div class="drawer-footer">
+            <div class="spacer"></div>
+            <button type="button" class="btn btn-secondary" id="cancelBatchBtn">Отмена</button>
+            <button type="button" class="btn btn-primary" id="saveBatchBtn">Создать выбранные</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Модальное окно: Создать / Редактировать стеллаж или органайзер -->
+  <div class="modal-backdrop hidden" id="storageModalBackdrop">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="storageModalTitle">
+      <div class="drawer-header">
+        <h2 id="storageModalTitle">Новый стеллаж / органайзер</h2>
+        <button type="button" class="icon-btn" id="closeStorageModalBtn" aria-label="Закрыть">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M5 5l10 10M15 5L5 15" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="storageForm" class="drawer-body">
+        <input type="hidden" id="storageEditId" />
+
         <div class="field">
-          <label for="itemName">Название <span class="req">*</span></label>
-          <input id="itemName" type="text" required placeholder="Например: Винт М3×12 потайной" />
-        </div>
-
-        <div class="field-row">
-          <div class="field flex-2">
-            <label for="itemLocation">Где лежит</label>
-            <input id="itemLocation" type="text" list="locationsDatalist" placeholder="Стеллаж А · Ящик 3" />
-            <datalist id="locationsDatalist"></datalist>
-            <div class="quick-chips" id="locationChips"></div>
-          </div>
-
-          <div class="field flex-1">
-            <label for="itemCategory">Категория</label>
-            <input id="itemCategory" type="text" list="categoriesDatalist" placeholder="Крепёж" />
-            <datalist id="categoriesDatalist"></datalist>
-            <div class="quick-chips" id="categoryChips"></div>
-          </div>
-        </div>
-
-        <div class="field-row">
-          <div class="field flex-1">
-            <label for="itemQuantity">Количество</label>
-            <input id="itemQuantity" type="number" min="0" step="any" value="1" />
-          </div>
-          <div class="field flex-1">
-            <label for="itemUnit">Единица</label>
-            <input id="itemUnit" type="text" list="unitsDatalist" value="шт" placeholder="шт" />
-            <datalist id="unitsDatalist">
-              <option value="шт" />
-              <option value="м" />
-              <option value="уп" />
-              <option value="г" />
-              <option value="л" />
-            </datalist>
+          <label>Тип</label>
+          <div class="seg-control" id="storageTypeControl">
+            <button type="button" class="seg-btn active" data-type="rack">Стеллаж (полки)</button>
+            <button type="button" class="seg-btn" data-type="organizer">Органайзер (сетка)</button>
           </div>
         </div>
 
         <div class="field">
-          <label for="itemTags">Теги</label>
-          <input id="itemTags" type="text" placeholder="М3, нержавейка, потай (через запятую)" />
+          <label for="storageName">Название <span class="req">*</span></label>
+          <input id="storageName" type="text" required placeholder="Например: Стеллаж в гараже или Органайзер SMD" />
+        </div>
+
+        <div class="field-row" id="storageDimsRow">
+          <div class="field flex-1">
+            <label for="storageRows" id="storageRowsLabel">Полок</label>
+            <input id="storageRows" type="number" min="1" max="20" value="4" />
+          </div>
+          <div class="field flex-1" id="storageColsWrap">
+            <label for="storageCols">Столбцов</label>
+            <input id="storageCols" type="number" min="1" max="16" value="1" />
+          </div>
         </div>
 
         <div class="field">
-          <label for="itemNotes">Заметки / характеристики</label>
-          <textarea id="itemNotes" rows="3" placeholder="Номинал, размер, ссылка, совместимость…"></textarea>
+          <label for="storageNotes">Заметка</label>
+          <input id="storageNotes" type="text" placeholder="Где стоит, что там обычно лежит" />
         </div>
 
         <div class="drawer-footer">
-          <button type="button" class="btn btn-danger-outline hidden" id="deleteItemBtn">Удалить</button>
+          <button type="button" class="btn btn-danger-outline hidden" id="deleteStorageBtn">Удалить</button>
           <div class="spacer"></div>
-          <button type="button" class="btn btn-secondary" id="cancelDrawerBtn">Отмена</button>
-          <button type="submit" class="btn btn-primary" id="saveItemBtn">Сохранить</button>
+          <button type="button" class="btn btn-secondary" id="cancelStorageBtn">Отмена</button>
+          <button type="submit" class="btn btn-primary">Сохранить</button>
         </div>
       </form>
-    </aside>
+    </div>
   </div>
 
   <!-- Модальное окно: Настройки ИИ -->

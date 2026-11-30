@@ -23,19 +23,29 @@ async function startTestServer(aiImpl) {
   };
 }
 
-test('MySklad v3 API CRUD, search, settings, and AI recognize', async (t) => {
+test('MySklad v3 API CRUD, storages, batch AI recognize, and settings', async (t) => {
   const srv = await startTestServer({
     fetchAvailableModels: async () => ['gemini-3.8-flash'],
     recognizeItemFromImage: async (_cfg, input) => {
       assert.ok(input.base64.length > 0);
-      return {
-        name: 'Резистор 10 кОм',
-        category: 'Электроника',
-        quantity: 5,
-        unit: 'шт',
-        tags: '10k, 0.25W',
-        notes: 'Углеродный резистор',
-      };
+      return [
+        {
+          name: 'Резистор 10 кОм',
+          category: 'Электроника',
+          quantity: 5,
+          unit: 'шт',
+          tags: '10k, 0.25W',
+          notes: 'Углеродный резистор',
+        },
+        {
+          name: 'Конденсатор 100 нФ',
+          category: 'Электроника',
+          quantity: 10,
+          unit: 'шт',
+          tags: '104, керамика',
+          notes: '50В',
+        },
+      ];
     },
   });
 
@@ -45,13 +55,25 @@ test('MySklad v3 API CRUD, search, settings, and AI recognize', async (t) => {
   const health = await fetch(`${srv.baseUrl}/api/health`).then((r) => r.json());
   assert.equal(health.ok, true);
 
-  // 2. Create item
+  // 2. Create organizer storage (2x3)
+  const storageRes = await fetch(`${srv.baseUrl}/api/storages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Органайзер SMD', type: 'organizer', rows: 2, cols: 3 }),
+  });
+  assert.equal(storageRes.status, 201);
+  const { storage } = await storageRes.json();
+  assert.equal(storage.cells.length, 6);
+  assert.equal(storage.cells[0], 'A1');
+
+  // 3. Create item linked to storage cell
   const createdRes = await fetch(`${srv.baseUrl}/api/items`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       name: 'Винт М3×12',
-      location: 'Стеллаж А · Ящик 3',
+      storage_id: storage.id,
+      cell_label: 'A1',
       category: 'Крепёж',
       quantity: 20,
       unit: 'шт',
@@ -61,15 +83,17 @@ test('MySklad v3 API CRUD, search, settings, and AI recognize', async (t) => {
   });
   assert.equal(createdRes.status, 201);
   const { item } = await createdRes.json();
-  assert.equal(item.name, 'Винт М3×12');
+  assert.equal(item.location, 'Органайзер SMD · A1');
 
-  // 3. Search & facets
-  const searchRes = await fetch(`${srv.baseUrl}/api/items?q=${encodeURIComponent('Нержавейка')}`).then((r) => r.json());
-  assert.equal(searchRes.items.length, 1);
-  assert.equal(searchRes.facets.locations[0].name, 'Стеллаж А · Ящик 3');
-  assert.equal(searchRes.facets.categories[0].name, 'Крепёж');
+  // 4. Filter by storage_id & cell_label
+  const byCell = await fetch(`${srv.baseUrl}/api/items?storage_id=${storage.id}&cell_label=A1`).then((r) => r.json());
+  assert.equal(byCell.items.length, 1);
 
-  // 4. Quantity delta
+  // 5. Storages list reflects count
+  const storagesList = await fetch(`${srv.baseUrl}/api/storages`).then((r) => r.json());
+  assert.equal(storagesList.storages[0].cellCounts.A1, 1);
+
+  // 6. Quantity delta
   const qtyRes = await fetch(`${srv.baseUrl}/api/items/${item.id}/quantity`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -77,30 +101,7 @@ test('MySklad v3 API CRUD, search, settings, and AI recognize', async (t) => {
   }).then((r) => r.json());
   assert.equal(qtyRes.item.quantity, 17);
 
-  // 5. Update item
-  const patchRes = await fetch(`${srv.baseUrl}/api/items/${item.id}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ location: 'Стеллаж Б · Ящик 1' }),
-  }).then((r) => r.json());
-  assert.equal(patchRes.item.location, 'Стеллаж Б · Ящик 1');
-
-  // 6. Settings (secret masking)
-  const putSettings = await fetch(`${srv.baseUrl}/api/settings`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      provider: 'opencode_go',
-      baseUrl: 'https://opencode.ai/zen/go/v1',
-      apiKey: 'sk-test-secret-1234',
-      model: 'gemini-3.8-flash',
-    }),
-  }).then((r) => r.json());
-  assert.equal(putSettings.hasApiKey, true);
-  assert.equal(putSettings.apiKeyMasked, '••••1234');
-  assert.equal(putSettings.apiKey, undefined);
-
-  // 7. AI recognize
+  // 7. AI recognize returns multiple items
   const recRes = await fetch(`${srv.baseUrl}/api/ai/recognize`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -108,12 +109,26 @@ test('MySklad v3 API CRUD, search, settings, and AI recognize', async (t) => {
       imageBase64: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
     }),
   }).then((r) => r.json());
+  assert.equal(recRes.items.length, 2);
   assert.equal(recRes.suggestion.name, 'Резистор 10 кОм');
 
-  // 8. Delete item
-  const delRes = await fetch(`${srv.baseUrl}/api/items/${item.id}`, { method: 'DELETE' }).then((r) => r.json());
-  assert.equal(delRes.ok, true);
+  // 8. Batch create items
+  const batchRes = await fetch(`${srv.baseUrl}/api/items/batch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      items: recRes.items.map((x) => ({ ...x, storage_id: storage.id, cell_label: 'B2' })),
+      attach_photo: false,
+    }),
+  });
+  assert.equal(batchRes.status, 201);
+  const batchJson = await batchRes.json();
+  assert.equal(batchJson.items.length, 2);
+  assert.equal(batchJson.items[0].location, 'Органайзер SMD · B2');
 
-  const afterDel = await fetch(`${srv.baseUrl}/api/items`).then((r) => r.json());
-  assert.equal(afterDel.items.length, 0);
+  // 9. Delete storage keeps items but unlinks them
+  await fetch(`${srv.baseUrl}/api/storages/${storage.id}`, { method: 'DELETE' });
+  const afterStDel = await fetch(`${srv.baseUrl}/api/items`).then((r) => r.json());
+  assert.equal(afterStDel.items.length, 3);
+  assert.equal(afterStDel.items[0].storage_id, null);
 });

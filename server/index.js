@@ -15,8 +15,10 @@ const {
 const DEFAULT_DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
-function safeUnlink(uploadsDir, photoPath) {
+function safeUnlink(db, uploadsDir, photoPath) {
   if (!photoPath) return;
+  const ref = db.prepare('SELECT COUNT(*) AS cnt FROM items WHERE photo_path = ?').get(photoPath);
+  if (ref && ref.cnt > 0) return;
   const filename = path.basename(photoPath);
   const full = path.join(uploadsDir, filename);
   if (full.startsWith(uploadsDir) && fs.existsSync(full)) {
@@ -52,6 +54,84 @@ function parseQuantity(val, fallback = 1) {
   if (val === undefined || val === null || val === '') return fallback;
   const num = Number(val);
   return Number.isFinite(num) && num >= 0 ? num : fallback;
+}
+
+function generateDefaultCells(type, rows, cols) {
+  const rCount = Math.max(1, Math.min(26, Number(rows) || 1));
+  const cCount = Math.max(1, Math.min(20, Number(cols) || 1));
+  const cells = [];
+
+  if (type === 'rack') {
+    for (let r = 1; r <= rCount; r++) {
+      if (cCount === 1) {
+        cells.push(`Полка ${r}`);
+      } else {
+        for (let c = 1; c <= cCount; c++) {
+          cells.push(`П${r}-${c}`);
+        }
+      }
+    }
+    return cells;
+  }
+
+  // organizer: A1, A2, ..., B1, B2...
+  for (let r = 0; r < rCount; r++) {
+    const rowChar = String.fromCharCode(65 + r);
+    for (let c = 1; c <= cCount; c++) {
+      cells.push(`${rowChar}${c}`);
+    }
+  }
+  return cells;
+}
+
+function getStoragesWithCounts(db) {
+  const storages = db.prepare('SELECT * FROM storages ORDER BY id ASC').all();
+  const countRows = db
+    .prepare(
+      `SELECT storage_id, cell_label, COUNT(*) AS cnt
+       FROM items
+       WHERE storage_id IS NOT NULL
+       GROUP BY storage_id, cell_label`
+    )
+    .all();
+
+  const countsMap = new Map();
+  for (const row of countRows) {
+    if (!countsMap.has(row.storage_id)) countsMap.set(row.storage_id, {});
+    countsMap.get(row.storage_id)[row.cell_label || ''] = row.cnt;
+  }
+
+  return storages.map((s) => {
+    let cells = [];
+    try {
+      cells = JSON.parse(s.cells_json || '[]');
+    } catch {
+      cells = [];
+    }
+    const cellCounts = countsMap.get(s.id) || {};
+    const totalItems = Object.values(cellCounts).reduce((a, b) => a + b, 0);
+    return {
+      ...s,
+      cells,
+      cellCounts,
+      totalItems,
+    };
+  });
+}
+
+function resolveStorageAndLocation(db, rawStorageId, rawCellLabel, rawLocation) {
+  const storageId = rawStorageId ? Number(rawStorageId) : null;
+  const cellLabel = String(rawCellLabel || '').trim();
+  let location = String(rawLocation || '').trim();
+
+  if (storageId && Number.isFinite(storageId)) {
+    const st = db.prepare('SELECT id, name FROM storages WHERE id = ?').get(storageId);
+    if (st) {
+      location = cellLabel ? `${st.name} · ${cellLabel}` : st.name;
+      return { storageId: st.id, cellLabel, location };
+    }
+  }
+  return { storageId: null, cellLabel: '', location };
 }
 
 function createApp(options = {}) {
@@ -95,11 +175,99 @@ function createApp(options = {}) {
     res.json({ ok: true });
   });
 
+  // ─── Стеллажи и органайзеры ────────────────────────────────────────────────
+  app.get('/api/storages', (_req, res) => {
+    res.json({ storages: getStoragesWithCounts(db) });
+  });
+
+  app.post('/api/storages', (req, res) => {
+    const body = req.body || {};
+    const name = String(body.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Название обязательно' });
+
+    const type = body.type === 'organizer' ? 'organizer' : 'rack';
+    const rows = Math.max(1, Math.min(26, Number(body.rows) || (type === 'rack' ? 4 : 3)));
+    const cols = Math.max(1, Math.min(20, Number(body.cols) || (type === 'rack' ? 1 : 4)));
+
+    let cells = Array.isArray(body.cells)
+      ? body.cells.map((c) => String(c).trim()).filter(Boolean)
+      : [];
+    if (!cells.length) {
+      cells = generateDefaultCells(type, rows, cols);
+    }
+
+    const info = db
+      .prepare(
+        `INSERT INTO storages (name, type, rows, cols, cells_json, notes)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(name, type, rows, cols, JSON.stringify(cells), String(body.notes || '').trim());
+
+    const created = getStoragesWithCounts(db).find((s) => s.id === Number(info.lastInsertRowid));
+    res.status(201).json({ storage: created });
+  });
+
+  app.patch('/api/storages/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM storages WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Место хранения не найдено' });
+
+    const body = req.body || {};
+    const name = body.name !== undefined ? String(body.name).trim() : existing.name;
+    if (!name) return res.status(400).json({ error: 'Название не может быть пустым' });
+
+    const rows = body.rows !== undefined ? Math.max(1, Math.min(26, Number(body.rows) || 1)) : existing.rows;
+    const cols = body.cols !== undefined ? Math.max(1, Math.min(20, Number(body.cols) || 1)) : existing.cols;
+    const cellsJson = Array.isArray(body.cells)
+      ? JSON.stringify(body.cells.map((c) => String(c).trim()).filter(Boolean))
+      : existing.cells_json;
+    const notes = body.notes !== undefined ? String(body.notes).trim() : existing.notes;
+
+    const tx = db.transaction(() => {
+      db.prepare('UPDATE storages SET name = ?, rows = ?, cols = ?, cells_json = ?, notes = ? WHERE id = ?').run(
+        name,
+        rows,
+        cols,
+        cellsJson,
+        notes,
+        id
+      );
+
+      if (name !== existing.name) {
+        const linked = db.prepare('SELECT id, cell_label FROM items WHERE storage_id = ?').all(id);
+        const updItem = db.prepare('UPDATE items SET location = ? WHERE id = ?');
+        for (const it of linked) {
+          updItem.run(it.cell_label ? `${name} · ${it.cell_label}` : name, it.id);
+        }
+      }
+    });
+    tx();
+
+    const updated = getStoragesWithCounts(db).find((s) => s.id === id);
+    res.json({ storage: updated });
+  });
+
+  app.delete('/api/storages/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM storages WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Место хранения не найдено' });
+
+    const tx = db.transaction(() => {
+      db.prepare("UPDATE items SET storage_id = NULL, cell_label = '' WHERE storage_id = ?").run(id);
+      db.prepare('DELETE FROM storages WHERE id = ?').run(id);
+    });
+    tx();
+
+    res.json({ ok: true });
+  });
+
   // ─── Позиции склада ────────────────────────────────────────────────────────
   app.get('/api/items', (req, res) => {
     const q = String(req.query.q || '').trim();
     const location = String(req.query.location || '').trim();
     const category = String(req.query.category || '').trim();
+    const storageId = req.query.storage_id ? Number(req.query.storage_id) : null;
+    const cellLabel = req.query.cell_label !== undefined ? String(req.query.cell_label).trim() : null;
 
     const conditions = [];
     const params = [];
@@ -117,6 +285,14 @@ function createApp(options = {}) {
       conditions.push('category = ?');
       params.push(category);
     }
+    if (storageId && Number.isFinite(storageId)) {
+      conditions.push('storage_id = ?');
+      params.push(storageId);
+      if (cellLabel !== null && cellLabel !== '') {
+        conditions.push('cell_label = ?');
+        params.push(cellLabel);
+      }
+    }
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const items = db
@@ -133,20 +309,29 @@ function createApp(options = {}) {
     const body = req.body || {};
     const name = String(body.name || '').trim();
     if (!name) {
-      if (req.file) safeUnlink(uploadsDir, req.file.filename);
+      if (req.file) safeUnlink(db, uploadsDir, `/uploads/${req.file.filename}`);
       return res.status(400).json({ error: 'Название позиции обязательно' });
     }
+
+    const { storageId, cellLabel, location } = resolveStorageAndLocation(
+      db,
+      body.storage_id,
+      body.cell_label,
+      body.location
+    );
 
     const photoPath = req.file ? `/uploads/${req.file.filename}` : String(body.photo_path || '').trim();
     const info = db
       .prepare(
-        `INSERT INTO items (name, category, location, quantity, unit, tags, notes, photo_path)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO items (name, category, location, storage_id, cell_label, quantity, unit, tags, notes, photo_path)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         name,
         String(body.category || '').trim(),
-        String(body.location || '').trim(),
+        location,
+        storageId,
+        cellLabel,
         parseQuantity(body.quantity, 1),
         String(body.unit || 'шт').trim() || 'шт',
         String(body.tags || '').trim(),
@@ -158,39 +343,122 @@ function createApp(options = {}) {
     res.status(201).json({ item, facets: getFacets(db) });
   });
 
+  app.post('/api/items/batch', upload.single('photo'), (req, res) => {
+    const body = req.body || {};
+    let rawItems = body.items;
+    if (typeof rawItems === 'string') {
+      try {
+        rawItems = JSON.parse(rawItems);
+      } catch {
+        rawItems = [];
+      }
+    }
+    if (!Array.isArray(rawItems) || !rawItems.length) {
+      if (req.file) safeUnlink(db, uploadsDir, `/uploads/${req.file.filename}`);
+      return res.status(400).json({ error: 'Передайте хотя бы одну позицию' });
+    }
+
+    const attachPhoto = body.attach_photo !== '0' && body.attach_photo !== false;
+    const sharedPhotoPath =
+      attachPhoto && req.file
+        ? `/uploads/${req.file.filename}`
+        : attachPhoto && body.photo_path
+          ? String(body.photo_path).trim()
+          : '';
+
+    if (!attachPhoto && req.file) {
+      safeUnlink(db, uploadsDir, `/uploads/${req.file.filename}`);
+    }
+
+    const insert = db.prepare(
+      `INSERT INTO items (name, category, location, storage_id, cell_label, quantity, unit, tags, notes, photo_path)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const selectById = db.prepare('SELECT * FROM items WHERE id = ?');
+
+    const created = [];
+    const tx = db.transaction(() => {
+      for (const entry of rawItems) {
+        const name = String(entry?.name || '').trim();
+        if (!name) continue;
+        const { storageId, cellLabel, location } = resolveStorageAndLocation(
+          db,
+          entry.storage_id,
+          entry.cell_label,
+          entry.location
+        );
+        const info = insert.run(
+          name,
+          String(entry.category || '').trim(),
+          location,
+          storageId,
+          cellLabel,
+          parseQuantity(entry.quantity, 1),
+          String(entry.unit || 'шт').trim() || 'шт',
+          String(entry.tags || '').trim(),
+          String(entry.notes || '').trim(),
+          sharedPhotoPath
+        );
+        created.push(selectById.get(info.lastInsertRowid));
+      }
+    });
+    tx();
+
+    if (!created.length) {
+      if (sharedPhotoPath) safeUnlink(db, uploadsDir, sharedPhotoPath);
+      return res.status(400).json({ error: 'Нет корректных позиций для сохранения' });
+    }
+
+    res.status(201).json({ items: created, facets: getFacets(db) });
+  });
+
   app.patch('/api/items/:id', upload.single('photo'), (req, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
     if (!existing) {
-      if (req.file) safeUnlink(uploadsDir, req.file.filename);
+      if (req.file) safeUnlink(db, uploadsDir, `/uploads/${req.file.filename}`);
       return res.status(404).json({ error: 'Позиция не найдена' });
     }
 
     const body = req.body || {};
     const name = body.name !== undefined ? String(body.name).trim() : existing.name;
     if (!name) {
-      if (req.file) safeUnlink(uploadsDir, req.file.filename);
+      if (req.file) safeUnlink(db, uploadsDir, `/uploads/${req.file.filename}`);
       return res.status(400).json({ error: 'Название не может быть пустым' });
     }
 
     let photoPath = existing.photo_path;
+    let oldPhotoToMaybeDelete = '';
     if (req.file) {
-      safeUnlink(uploadsDir, existing.photo_path);
+      oldPhotoToMaybeDelete = existing.photo_path;
       photoPath = `/uploads/${req.file.filename}`;
     } else if (body.remove_photo === '1' || body.remove_photo === true) {
-      safeUnlink(uploadsDir, existing.photo_path);
+      oldPhotoToMaybeDelete = existing.photo_path;
       photoPath = '';
     }
 
+    const { storageId, cellLabel, location } =
+      body.storage_id !== undefined || body.cell_label !== undefined || body.location !== undefined
+        ? resolveStorageAndLocation(
+            db,
+            body.storage_id !== undefined ? body.storage_id : existing.storage_id,
+            body.cell_label !== undefined ? body.cell_label : existing.cell_label,
+            body.location !== undefined ? body.location : existing.location
+          )
+        : { storageId: existing.storage_id, cellLabel: existing.cell_label, location: existing.location };
+
     db.prepare(
       `UPDATE items
-       SET name = ?, category = ?, location = ?, quantity = ?, unit = ?, tags = ?, notes = ?, photo_path = ?,
+       SET name = ?, category = ?, location = ?, storage_id = ?, cell_label = ?,
+           quantity = ?, unit = ?, tags = ?, notes = ?, photo_path = ?,
            updated_at = datetime('now')
        WHERE id = ?`
     ).run(
       name,
       body.category !== undefined ? String(body.category).trim() : existing.category,
-      body.location !== undefined ? String(body.location).trim() : existing.location,
+      location,
+      storageId,
+      cellLabel,
       body.quantity !== undefined ? parseQuantity(body.quantity, existing.quantity) : existing.quantity,
       body.unit !== undefined ? String(body.unit).trim() || 'шт' : existing.unit,
       body.tags !== undefined ? String(body.tags).trim() : existing.tags,
@@ -198,6 +466,10 @@ function createApp(options = {}) {
       photoPath,
       id
     );
+
+    if (oldPhotoToMaybeDelete) {
+      safeUnlink(db, uploadsDir, oldPhotoToMaybeDelete);
+    }
 
     const item = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
     res.json({ item, facets: getFacets(db) });
@@ -228,7 +500,7 @@ function createApp(options = {}) {
     if (!existing) return res.status(404).json({ error: 'Позиция не найдена' });
 
     db.prepare('DELETE FROM items WHERE id = ?').run(id);
-    safeUnlink(uploadsDir, existing.photo_path);
+    safeUnlink(db, uploadsDir, existing.photo_path);
     res.json({ ok: true, facets: getFacets(db) });
   });
 
@@ -278,7 +550,7 @@ function createApp(options = {}) {
 
       const facets = getFacets(db);
       const config = getEffectiveAiConfig(db);
-      const suggestion = await aiImpl.recognizeItemFromImage(config, {
+      const rawResult = await aiImpl.recognizeItemFromImage(config, {
         base64,
         mimeType,
         hint: String(req.body?.hint || '').trim(),
@@ -286,13 +558,13 @@ function createApp(options = {}) {
         existingLocations: facets.locations.map((l) => l.name),
       });
 
-      res.json({ suggestion });
+      const items = Array.isArray(rawResult) ? rawResult : [rawResult];
+      res.json({ items, suggestion: items[0] });
     } catch (err) {
       res.status(400).json({ error: err.message || 'Ошибка распознавания' });
     }
   });
 
-  // Fallback для SPA
   app.use((err, _req, res, _next) => {
     res.status(400).json({ error: err?.message || 'Ошибка запроса' });
   });

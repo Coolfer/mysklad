@@ -112,8 +112,24 @@ function extractJsonObject(raw) {
   }
 }
 
+function normalizeRecognizedItem(raw) {
+  const tags = Array.isArray(raw.tags)
+    ? raw.tags.map((t) => String(t).trim()).filter(Boolean).join(', ')
+    : String(raw.tags || '').trim();
+  const qtyNum = Number(raw.quantity);
+  return {
+    name: String(raw.name || '').trim(),
+    category: String(raw.category || '').trim(),
+    quantity: Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : 1,
+    unit: String(raw.unit || 'шт').trim() || 'шт',
+    tags,
+    notes: String(raw.notes || '').trim(),
+  };
+}
+
 /**
- * Распознаёт деталь/предмет по изображению и возвращает структурированную карточку.
+ * Распознаёт одну или несколько деталей/предметов по изображению.
+ * Возвращает массив структурированных карточек.
  */
 async function recognizeItemFromImage(
   config,
@@ -133,18 +149,24 @@ async function recognizeItemFromImage(
 
   const prompt = [
     'Ты помогаешь вести учёт домашней мастерской и склада.',
-    'Посмотри на фото и определи предмет (деталь, инструмент, компонент, крепёж, кабель и т.п.).',
+    'Посмотри на фото и определи ВСЕ различимые отдельные позиции (детали, компоненты, инструменты, крепёж, кабели и т.п.).',
+    'Если на фото один предмет или несколько одинаковых предметов — верни 1 позицию с их количеством.',
+    'Если на фото несколько разных предметов (например, в органайзере, на столе или в лотке) — верни отдельную позицию для каждого вида.',
     catsHint,
     locsHint,
     hint ? `Подсказка от пользователя: ${hint}` : '',
-    'Ответь СТРОГО одним JSON-объектом без пояснений и без markdown-разметки, со следующими полями:',
+    'Ответь СТРОГО одним JSON-объектом без пояснений и без markdown-разметки:',
     '{',
-    '  "name": "точное краткое название на русском",',
-    '  "category": "короткая категория",',
-    '  "quantity": 1,',
-    '  "unit": "шт",',
-    '  "tags": "тег1, тег2, тег3",',
-    '  "notes": "маркировка, номинал, размер, разъём или важные детали с фото"',
+    '  "items": [',
+    '    {',
+    '      "name": "точное краткое название на русском",',
+    '      "category": "короткая категория",',
+    '      "quantity": 1,',
+    '      "unit": "шт",',
+    '      "tags": "тег1, тег2, тег3",',
+    '      "notes": "маркировка, номинал, размер, разъём или важные детали с фото"',
+    '    }',
+    '  ]',
     '}',
   ]
     .filter(Boolean)
@@ -189,20 +211,18 @@ async function recognizeItemFromImage(
     throw new Error('Модель не вернула корректный JSON. Попробуйте другую vision-модель.');
   }
 
-  const tags = Array.isArray(parsed.tags)
-    ? parsed.tags.map((t) => String(t).trim()).filter(Boolean).join(', ')
-    : String(parsed.tags || '').trim();
+  const rawList = Array.isArray(parsed.items)
+    ? parsed.items
+    : Array.isArray(parsed)
+      ? parsed
+      : [parsed];
 
-  const qtyNum = Number(parsed.quantity);
+  const items = rawList.map(normalizeRecognizedItem).filter((item) => item.name);
+  if (!items.length) {
+    throw new Error('ИИ не смог распознать ни одной позиции на фото.');
+  }
 
-  return {
-    name: String(parsed.name || '').trim(),
-    category: String(parsed.category || '').trim(),
-    quantity: Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : 1,
-    unit: String(parsed.unit || 'шт').trim() || 'шт',
-    tags,
-    notes: String(parsed.notes || '').trim(),
-  };
+  return items;
 }
 
 module.exports = {
